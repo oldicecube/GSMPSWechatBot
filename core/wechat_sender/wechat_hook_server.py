@@ -54,6 +54,7 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
     _sender = None
     _sender_lock = threading.Lock()
     _sender_config = {}
+    _last_send_ok = None
     
     def log_message(self, format, *args):
         """重写日志记录方法，不记录请求日志"""
@@ -94,7 +95,15 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
                 priority = PrioritySendQueue.NORMAL_PRIORITY
         logger.info("queue %s source=%s priority=%s pending=%s", kind, source, priority, queue.pending)
         try:
-            return queue.submit(operation, priority=priority, source=source)
+            def tracked_operation():
+                try:
+                    result = operation()
+                    type(self)._last_send_ok = bool(result)
+                    return result
+                except BaseException:
+                    type(self)._last_send_ok = False
+                    raise
+            return queue.submit(tracked_operation, priority=priority, source=source)
         except SendQueueClosed:
             raise RuntimeError("send queue is closed")
     
@@ -115,7 +124,7 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
         try:
             # 解析 URL 路径
             parsed_path = urlparse(self.path)
-            
+
             # 验证路径格式：/wxSend
             if parsed_path.path.strip('/') != 'wxSend':
                 self._send_error_response("无效的路径格式", "路径应为：/wxSend")
@@ -344,6 +353,19 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
         try:
             parsed_path = urlparse(self.path)
             
+            # Read-only health probe; never focuses a window or sends a message.
+            if parsed_path.path.strip('/') == 'sender/status':
+                with _send_queue_lock:
+                    queue = _send_queue
+                state = queue.snapshot() if queue is not None else {"closed": True}
+                ready = not state['closed'] and self._get_sender().readiness()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self._send_cors_headers()
+                self.end_headers()
+                self._write_json_body({"service": "wxsendhook", **state,
+                                       "wechatReady": bool(ready), "lastSendOk": self._last_send_ok})
+                return
             # Safe policy check used before a bulk sender starts: no desktop/UI.
             if parsed_path.path.strip('/') == 'queue/status':
                 with _send_queue_lock:
