@@ -70,6 +70,42 @@ class WeChatSenderV3(MessageSenderInterface):
         self.voice_playback_device = voice_config.get('playback_device_name')
         self.voice_capture_device = voice_config.get('capture_device_name')
 
+    def readiness(self) -> bool:
+        """Read process/window/session health without activating or changing UI."""
+        if self.dry_run:
+            return False
+        try:
+            import ctypes
+            pids = {proc.info['pid'] for proc in psutil.process_iter(['pid', 'name'])
+                    if str(proc.info.get('name') or '').lower() in {'wechat.exe', 'weixin.exe'}}
+            windows = []
+            win32gui.EnumWindows(self._enum_windows_callback, windows)
+            candidates = [window for window in windows if window['pid'] in pids and
+                          ('WeChatMainWndForPC' in window['class'] or
+                           window['title'].strip() in ('微信', 'WeChat', 'Weixin'))]
+            if not candidates or not self._check_session_active(strict=True):
+                return False
+            user32 = ctypes.WinDLL('user32', use_last_error=True)
+            user32.OpenInputDesktop.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.c_uint]
+            user32.OpenInputDesktop.restype = ctypes.c_void_p
+            user32.CloseDesktop.argtypes = [ctypes.c_void_p]
+            desktop = user32.OpenInputDesktop(0, False, 0x0100)
+            if not desktop:
+                return False
+            try:
+                user32.GetUserObjectInformationW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p]
+                desktop_name = ctypes.create_unicode_buffer(256)
+                needed = ctypes.c_uint()
+                if not user32.GetUserObjectInformationW(desktop, 2, desktop_name, ctypes.sizeof(desktop_name), ctypes.byref(needed)) or desktop_name.value.casefold() != 'default':
+                    return False
+                user32.IsHungAppWindow.argtypes = [ctypes.c_void_p]
+                return any(not user32.IsHungAppWindow(window['hwnd']) for window in candidates)
+            finally:
+                user32.CloseDesktop(desktop)
+        except Exception:
+            logger.exception('WeChat sender readiness check failed')
+            return False
+
     def initialize(self) -> bool:
         """初始化个人微信发送器"""
         try:
@@ -181,7 +217,7 @@ class WeChatSenderV3(MessageSenderInterface):
                 'pid': window_pid
             })
 
-    def _check_session_active(self) -> bool:
+    def _check_session_active(self, strict=False) -> bool:
         """
         检查当前 Windows 会话是否处于活动状态（有交互式桌面）
         远程桌面断开后，会话会进入断开连接状态，此时无法进行 GUI 操作
@@ -205,10 +241,10 @@ class WeChatSenderV3(MessageSenderInterface):
                     else:
                         logger.warning(f"会话状态异常: {state}")
                         return False
-            return True
+            return not strict
         except Exception as e:
             logger.warning(f"检查会话状态失败: {e}，继续尝试执行")
-            return True  # 检查失败时继续尝试
+            return not strict  # 健康检查必须确认会话可用；实际发送保留原有重试行为
 
     def _wait_for_foreground(self) -> bool:
         """Verify activation before sending keys; never paste into another app."""
