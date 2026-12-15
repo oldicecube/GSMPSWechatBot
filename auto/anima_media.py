@@ -1,7 +1,7 @@
 """Consume only Anima's per-session/per-user next image, using picture's media loader."""
 from core.followup import peek, consume
 from core.weflow_media import load_visual_bytes
-from anima.commands import Request
+from anima.commands import CHRIST_MODE, Request
 from anima.media import prepare_reference
 
 INTERCEPT_LLM = True
@@ -23,7 +23,9 @@ def handle_auto(context):
     payload = state.get('payload') or {}
     raw = context.get('raw') or {}
     content = context.get('content', '')
-    is_image = (context.get('is_picture') or context.get('is_emoji') or raw.get('is_picture')
+    is_emoji = bool(context.get('is_emoji') or raw.get('is_emoji')
+                    or content in {'[表情包]', '[动画表情]', '[表情]'})
+    is_image = (context.get('is_picture') or is_emoji or raw.get('is_picture')
                 or raw.get('is_emoji') or content in {'[图片]', '[表情包]', '[动画表情]', '[表情]', '[图片文件]'})
     if not is_image:
         # Same WeFlow wire-type fallback used by auto.picture for type-47 stickers.
@@ -34,9 +36,14 @@ def handle_auto(context):
         except (ValueError, TypeError):
             is_image = False
     if not is_image:
+        mode = (payload.get('request') or {}).get('mode')
+        if mode == CHRIST_MODE:
+            return '已取消 /christ 等待：下一条消息不是静态图片。本次未扣积分。'
         return '已取消Anima等待图片：下一条消息不是图片或动画表情。本次未扣积分。'
     try:
         spec = Request.from_payload(payload['request'])
+        if spec.mode == CHRIST_MODE and is_emoji:
+            return '/christ 只接受静态图片（横图、竖图、方图均可），不接受表情包或动画表情。本次未扣积分。'
         binary = load_visual_bytes(context)
         if payload.get('stage') != 'image':
             return '原等待流程已停用，请重新发送支持的Anima命令。本次未扣积分。'

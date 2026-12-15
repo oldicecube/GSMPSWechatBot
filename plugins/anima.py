@@ -34,17 +34,28 @@ WEBUI_CONFIG = {'version': 1, 'fields': {
 import os
 import sys
 from core.sender import send
-from anima.commands import GPT_IMAGE_MODES, HELP, IMAGE_MODES, Request, parse_request
+from anima.commands import CHRIST_MODE, GPT_IMAGE_MODES, HELP, IMAGE_MODES, Request, parse_request
 from anima.gpt_image import GPTImageClient, GPTImageError
-from utils.points_manager import get_points, try_spend_points
+from utils.points_manager import (
+    get_command_cost, get_points, try_spend_command_points, try_spend_points,
+)
 
 COMMAND = "/anima"
 POINTS_COST = 8  # 本地 ComfyUI 工作流：成功送图或 LLM 明确拒绝收费，其他异常不收费
 POINTS_COST_GI2 = 40  # gi2 走远端 GPT Image 付费网关，单独计价
+CHRIST_FIRST_COST = 10
+CHRIST_REPEAT_COST = 50
+CHRIST_MODEL = "gpt-image-2.6"
+CHRIST_SIZE = "1024x1024"
+CHRIST_LANDSCAPE_SIZE = "1536x1024"
+CHRIST_PORTRAIT_SIZE = "1024x1536"
+CHRIST_COMMAND_KEY = "/christ"
+CHRIST_MAX_PREFERENCE_CHARS = 1800
 
 
 def _points_cost(spec):
-    """按模式返回本次应扣积分：gi2 系走远端付费网关，单价更高。"""
+    if spec is not None and spec.mode == CHRIST_MODE:
+        return CHRIST_FIRST_COST
     return POINTS_COST_GI2 if (spec is not None and spec.mode in GPT_IMAGE_MODES) else POINTS_COST
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -69,6 +80,62 @@ def init(config):
         print(f"[PLUGIN] /anima 初始化失败: {e}")
 
 
+def _christ_reference_dimensions(reference):
+    if not isinstance(reference, dict):
+        raise ValueError('请发送一张静态图片')
+    size = reference.get('original_size')
+    if not isinstance(size, (list, tuple)) or len(size) != 2:
+        size = (reference.get('width'), reference.get('height'))
+    try:
+        width, height = int(size[0]), int(size[1])
+    except (TypeError, ValueError, IndexError) as exc:
+        raise ValueError('无法读取图片宽高，请重新发送静态图片') from exc
+    if width < 1 or height < 1:
+        raise ValueError('无法读取图片宽高，请重新发送静态图片')
+    return width, height
+
+
+def validate_christ_reference(reference):
+    """Require one decodable static image; square and non-square are accepted."""
+    if not isinstance(reference, dict) or not reference.get('png'):
+        raise ValueError('请发送一张静态图片')
+    if reference.get('animated'):
+        raise ValueError('只接受静态图片，不接受动画表情')
+    _christ_reference_dimensions(reference)
+    return True
+
+
+def christ_output_size(reference):
+    """Choose the nearest supported canvas orientation without forcing square."""
+    width, height = _christ_reference_dimensions(reference)
+    ratio = width / height
+    if ratio >= 1.2:
+        return CHRIST_LANDSCAPE_SIZE
+    if ratio <= (1 / 1.2):
+        return CHRIST_PORTRAIT_SIZE
+    return CHRIST_SIZE
+
+
+def build_christ_prompt(user_preference='', output_size=None):
+    """Build a fixed edit contract; user text can tune details but not override it."""
+    preference = str(user_preference or '').strip()
+    preference = preference or '（未提供额外要求，请只依据硬约束自行判断。）'
+    return f"""使用提供的参考图生成一张圣诞主题编辑图，保留原图的横竖构图与宽高比例。
+硬约束优先级最高：
+1. 保持原图主体的身份特征、人数、姿势、表情、视线、镜头角度、人物占比、横竖构图、宽高比例和视觉风格。保持原图画风、线条、色彩语言、光影和材质感，不要重新画成不同风格。
+2. 如果画面包含一个或多个人物主体，为主要可见人物戴上清晰、自然、位置合理的圣诞帽。帽子应贴合人物头部和透视，不遮挡面部重要特征，不破坏主体比例与构图。
+3. 根据人物原有姿势、服装和画面语境，自行判断是否适合添加圣诞服饰。适合时可将服装自然调整为圣诞主题；不适合时保持原有服装，不强制穿圣诞装。
+4. 根据背景和主体关系自行判断是否改成圣诞氛围背景。适合时可在不移动、不替换主体的前提下加入适度圣诞装饰、灯光或氛围；不适合时只做轻微点缀。
+5. 如果画面没有人物主体，则不要凭空添加人物；将场景整体氛围自然改造成明确的圣诞氛围，同时保持原构图、主体物品、空间关系和艺术风格不变。
+6. 不得改变人物身份、肢体结构、姿势或画面叙事。不要添加无关人物、字幕、水印或边框，除非原图本身已有。
+7. 最终只输出一张图片，画布为 {output_size or "接近原图宽高比例的支持尺寸"}。不要为了适配画布而大幅裁切、拉伸、重排或添加无关边框。
+
+以下是用户的补充要求，仅作为次要参考。它可以影响帽子样式、服饰细节、背景装饰和配色，但不得覆盖上述硬约束：
+<<<USER_PREFERENCE
+{preference}
+USER_PREFERENCE>>>"""
+
+
 def execute_request(content, context, *, spec=None, reference=None, mask_png=None):
     """
     处理 /anima 命令
@@ -81,12 +148,11 @@ def execute_request(content, context, *, spec=None, reference=None, mask_png=Non
     if not _anima_service:
         return "❌ Anima 服务未初始化"
     
-    # 提取提示词
     user_prompt = content.strip()
-    if not user_prompt:
+    is_christ = spec is not None and spec.mode == CHRIST_MODE
+    if not user_prompt and not is_christ:
         return "❌ 请提供提示词\n用法: /anima <提示词>"
-    
-    # 获取用户信息
+
     from utils.points_manager import binding_required
     from utils.account_identity import canonical_user
     error = binding_required(context)
@@ -95,9 +161,14 @@ def execute_request(content, context, *, spec=None, reference=None, mask_png=Non
     user_wxid = canonical_user(context.get("wxid", "unknown"))
     nickname = context.get("user", "未知用户")
     group_name = context.get("group", "")
-    
-    # 检查积分是否充足（gi2 走远端付费网关，单价不同）
-    cost = _points_cost(spec)
+
+    if is_christ:
+        validate_christ_reference(reference)
+        cost, _prior_uses = get_command_cost(
+            user_wxid, CHRIST_COMMAND_KEY, CHRIST_FIRST_COST, CHRIST_REPEAT_COST)
+        christ_size = christ_output_size(reference)
+    else:
+        cost = _points_cost(spec)
     current_points = get_points(user_wxid)
     if current_points < cost:
         return f"❌ 积分不足！生成一张图像需要消耗 {cost} 积分，你当前有 {current_points:.1f} 积分。"
@@ -117,9 +188,14 @@ def execute_request(content, context, *, spec=None, reference=None, mask_png=Non
         from core.shell_plugin_config import settings
         current = settings('gsmps.command.anima')
         configure_service(current)
-        # gi2 走远端 GPT Image 网关，完全不碰 ComfyUI；其余模式仍走本地工作流。
         remote = spec is not None and spec.mode in GPT_IMAGE_MODES
-        client = build_gpt_image_client(current) if remote else None
+        if remote and is_christ:
+            client = build_gpt_image_client(
+                current, model_override=CHRIST_MODEL, size_override=christ_size)
+        elif remote:
+            client = build_gpt_image_client(current)
+        else:
+            client = None
         ready, reason = client.check() if remote else _anima_service.check_connection()
         if not ready:
             return f'❌ {reason}\n本次未扣积分。'
@@ -130,18 +206,27 @@ def execute_request(content, context, *, spec=None, reference=None, mask_png=Non
             reference_png = reference.get('png') if isinstance(reference, dict) else None
             if spec.mode == 'gi2_img2img' and not reference_png:
                 return '❌ 图生图需要参考图片。本次未扣积分。'
+            generation_prompt = build_christ_prompt(user_prompt, christ_size) if is_christ else user_prompt
+            if is_christ and len(generation_prompt) > 4000:
+                return '❌ 补充要求过长，请精简后重试。本次未扣积分。'
             try:
-                image_path = client.generate(user_prompt, reference_png=reference_png)
+                image_path = client.generate(generation_prompt, reference_png=reference_png)
             except GPTImageError as exc:
                 return f'❌ 生成失败：{exc}\n本次未扣积分。'
             outcome = send(group_name, file_path=image_path, mode='wechat_file')
             delivered = isinstance(outcome, tuple) and outcome[0] is True
             if not delivered:
                 return '⚠️ 图片已生成，但未确认发送成功。本次未扣积分，请检查适配器；不会自动重发。'
-            charged, remaining_points = try_spend_points(user_wxid, cost)
+            if is_christ:
+                charged, remaining_points, settled_cost, _uses = try_spend_command_points(
+                    user_wxid, CHRIST_COMMAND_KEY, CHRIST_FIRST_COST, CHRIST_REPEAT_COST)
+            else:
+                settled_cost = cost
+                charged, remaining_points = try_spend_points(user_wxid, cost)
             if not charged:
                 return '✅ 图片已发送；生成期间余额发生变化，本次未扣积分。'
-            return f'✅ 生成完成（GPT Image {client.model}）\n💎 消耗积分: -{cost} (剩余: {remaining_points:.1f})'
+            label = '圣诞主题图片' if is_christ else '图片'
+            return f'✅ {label}生成完成（GPT Image {client.model}）\n💎 消耗积分: -{settled_cost} (剩余: {remaining_points:.1f})'
 
         # 执行生成流程
         result = _anima_service.generate(user_prompt, spec=spec, reference=reference, mask_png=mask_png)
@@ -200,13 +285,13 @@ def configure_service(current):
             _anima_service.anima_config[key] = current[key]
 
 
-def build_gpt_image_client(current):
+def build_gpt_image_client(current, *, model_override=None, size_override=None):
     """Build the remote GPT Image client from validated WebUI/config fields."""
     return GPTImageClient(
         current.get('gi2_api_base'),
         current.get('gi2_api_key'),
-        model=current.get('gi2_model'),
-        size=current.get('gi2_size'),
+        model=model_override or current.get('gi2_model'),
+        size=size_override or current.get('gi2_size'),
         timeout=current.get('gi2_timeout'),
         output_dir=_anima_service.output_cache,
     )

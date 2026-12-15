@@ -396,7 +396,7 @@ request_min_interval = 32.0
 max_images_per_request = 5
 system_messages_at_start = true
 [model_task_config.planner]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 1024
 temperature = 0.7
 selection_strategy = "sequential"
@@ -413,35 +413,35 @@ selection_strategy = "sequential"
 hard_timeout = 60.0
 
 [model_task_config.replyer]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 4096
 temperature = 0.8
 selection_strategy = "sequential"
 hard_timeout = 45.0
 
 [model_task_config.utils]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 1024
 temperature = 0.5
 selection_strategy = "sequential"
 hard_timeout = 45.0
 
 [model_task_config.learner]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 1024
 temperature = 0.7
 selection_strategy = "sequential"
 hard_timeout = 90.0
 
 [model_task_config.memory]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 2048
 temperature = 0.3
 selection_strategy = "sequential"
 hard_timeout = 45.0
 
 [model_task_config.vlm]
-model_list = ["wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_dots_studio_dots_3_note_preview_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
+model_list = ["wechat_kilo_auto_free", "wechat_gemini_3_8_flash", "wechat_gemini_3_flash_preview", "wechat_deepseek_v4_1_flash_free", "wechat_deepseek_v4_1_flash", "wechat_deepseek_ai_deepseek_v4_1_flash", "wechat_nvidia_nemotron_3_5_super_vl_free", "wechat_qwen3_5_397b_a17b", "wechat_qwen3_8_27b", "wechat_mistral_small_3_2_24b"]
 max_tokens = 2048
 temperature = 0.7
 selection_strategy = "sequential"

@@ -8,6 +8,7 @@
 
 import json
 import logging
+from contextlib import nullcontext
 import os
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
@@ -15,15 +16,14 @@ from time import sleep
 from urllib.parse import urlparse, parse_qs
 from typing import Dict, Any, Optional
 import threading
+import hashlib
+import uuid
 
-import pyautogui
-import win32gui
+import win32gui  # retained for existing health-probe integrations
 
 from core.wechat_sender.wechat_sender_v3 import WeChatSenderV3
-from core.wechat_sender.file_down import download_file, download_voice_file, is_in_voice_temp_dir
-from core.wechat_sender.file_copy import copy_file_to_clipboard
 from core.wechat_sender.send_queue import PrioritySendQueue, SendQueueClosed
-from core.wechat_sender.mention_markup import MentionMarkupError, parse_and_resolve_mentions, resolve_native_segments
+from core.wechat_sender.mention_markup import MentionMarkupError
 
 # 配置日志
 logging.basicConfig(
@@ -98,12 +98,17 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
             def tracked_operation():
                 try:
                     result = operation()
-                    type(self)._last_send_ok = bool(result)
+                    type(self)._last_send_ok = bool(result.get('ok')) if isinstance(result, dict) else bool(result)
                     return result
                 except BaseException:
                     type(self)._last_send_ok = False
                     raise
-            return queue.submit(tracked_operation, priority=priority, source=source)
+            account = str(data.get('account_id') or 'default')
+            recipient = data.get('recipient_id') or data.get('group_id')
+            target_key = ('wechat', account, 'id' if recipient else 'name', str(recipient or data.get('target')))
+            fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
+            return queue.submit(tracked_operation, priority=priority, source=source,
+                                target=target_key, request_id=data.get('request_id'), fingerprint=fingerprint)
         except SendQueueClosed:
             raise RuntimeError("send queue is closed")
     
@@ -120,234 +125,86 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
         self.end_headers()
     
     def do_POST(self):
-        """处理 POST 请求"""
+        from core.wechat_sender.http_jobs import prepare_send
+        prepared = []
         try:
-            # 解析 URL 路径
-            parsed_path = urlparse(self.path)
-
-            # 验证路径格式：/wxSend
-            if parsed_path.path.strip('/') != 'wxSend':
-                self._send_error_response("无效的路径格式", "路径应为：/wxSend")
+            route = urlparse(self.path).path.strip('/')
+            if route not in {'wxSend', 'wxSend/batch', 'queue/cancel'}:
+                self._send_error_response('Unknown endpoint', status_code=404)
                 return
-            
-            # 读取请求体
-            content_length = int(self.headers.get('Content-Length', 0))
-            if content_length == 0:
-                self._send_error_response("缺少请求体", "请求体不能为空")
+            length = int(self.headers.get('Content-Length', 0))
+            if not 0 < length <= 4 * 1024 * 1024:
+                raise ValueError('Request body is empty or exceeds 4 MiB')
+            data = json.loads(self.rfile.read(length).decode('utf-8'))
+            if not isinstance(data, dict):
+                raise ValueError('JSON body must be an object')
+            if route == 'queue/cancel':
+                with _send_queue_lock:
+                    queue = _send_queue
+                ok = bool(queue and queue.cancel(str(data.get('request_id') or '')))
+                self._send_success_response({'status': 'success' if ok else 'not_pending', 'cancelled': ok})
                 return
-            
-            request_body = self.rfile.read(content_length).decode('utf-8')
-            
-            # 解析 JSON
-            try:
-                data = json.loads(request_body)
-            except json.JSONDecodeError as e:
-                self._send_error_response(f"JSON 解析失败", str(e))
-                return
-            
-            # 验证必需的字段
-            if 'target' not in data:
-                self._send_error_response("缺少必需字段", "请求体必须包含'target'字段（聊天对象名）")
-                return
-            
-            chat_target = data['target']
-            
-            # 验证聊天对象名
-            if not chat_target or not isinstance(chat_target, str):
-                self._send_error_response("无效的聊天对象名", "target 必须是非空字符串")
-                return
-            
-            # 获取 content / file / voice / duration 字段
-            message_content = data.get('content')
-            file_path = data.get('file')
-            voice_path = data.get('voice')
-            duration = data.get('duration')
-            voice_start = data.get('start')
-            
-            # 验证 content / file / voice 只能有一个有值
-            has_content = message_content is not None and message_content != ''
-            has_file = file_path is not None and file_path != ''
-            has_voice = voice_path is not None and str(voice_path).strip() != ''
-
-            if not has_content and not has_file and not has_voice:
-                self._send_error_response(
-                    "缺少消息内容",
-                    "请求体必须包含'content'（消息内容）、'file'（文件路径）或'voice'（语音文件路径）之一"
-                )
-                return
-
-            if (has_content and has_file) or (has_content and has_voice) or (has_file and has_voice):
-                self._send_error_response(
-                    "参数冲突",
-                    "'content'、'file'和'voice'字段不能同时有值，请只使用其中一个"
-                )
-                return
-            
+            data.setdefault('request_id', str(uuid.uuid4()))
+            if not isinstance(data['request_id'], str) or len(data['request_id']) > 200:
+                raise ValueError('Invalid request_id')
+            operations = data.get('operations') if route == 'wxSend/batch' else [data]
+            if not isinstance(operations, list) or not 1 <= len(operations) <= 100:
+                raise ValueError('Batch must contain between 1 and 100 operations')
+            defaults = {k: v for k, v in data.items() if k != 'operations'}
+            for op in operations:
+                if not isinstance(op, dict):
+                    raise ValueError('Each operation must be an object')
+                for key in ('target', 'account_id', 'recipient_id'):
+                    if key in op and key in defaults and str(op[key]) != str(defaults[key]):
+                        raise ValueError('Batch routing metadata must be consistent')
+                prepared.append(prepare_send({**defaults, **op}))
+            # One batch is one non-interleavable UI transaction, one target.
+            if len({job.target for job in prepared}) != 1:
+                raise ValueError('One batch must address exactly one conversation')
+            data['target'] = prepared[0].target
             sender = self._get_sender()
-            
-            # 处理语音发送
-            if has_voice:
-                # 校验语音时长（大于 0~60 秒，支持小数）
+            batch_transaction = getattr(sender, 'batch_transaction', None)
+            def execute():
+                results = []
+                # The legacy Win+D sender has no transaction context. The HTTP
+                # queue remains the serialization boundary; callers that do
+                # expose one can still group additional preflight work.
+                transaction = batch_transaction() if callable(batch_transaction) else nullcontext()
+                with transaction:
+                    for job in prepared:
+                        result = job.execute(sender)
+                        results.append(result)
+                        if not result['ok']:
+                            break
+                return {'ok': len(results) == len(prepared) and all(r['ok'] for r in results),
+                        'results': results}
+
+            result = self._submit_send(execute, data, prepared[0].kind)
+            payload = {'status': 'success' if result['ok'] else 'failed',
+                       'request_id': data['request_id'], **result}
+            if len(prepared) == 1 and result['results']:
+                payload['display_content'] = result['results'][0]['display_content']
+            if not result['ok']:
+                payload['error'] = result['results'][-1]['error']
+                if result['results'][-1].get('delivery', {}).get('submitted'):
+                    payload['status'] = 'uncertain'
+            self.send_response(200 if result['ok'] else 409)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self._send_cors_headers()
+            self.end_headers()
+            self._write_json_body(payload)
+        except (ValueError, MentionMarkupError) as exc:
+            self._send_error_response('Invalid send request', str(exc), status_code=400)
+        except Exception as exc:
+            logger.exception('Send request failed')
+            self._send_error_response('Send request failed', str(exc), status_code=503)
+        finally:
+            for job in prepared:
                 try:
-                    duration = float(duration) if duration is not None else None
-                except (TypeError, ValueError):
-                    self._send_error_response("无效的语音时长", "duration 必须是大于 0 且不超过 60 的数字（支持小数）")
-                    return
-                if duration is not None and (duration <= 0 or duration > 60):
-                    self._send_error_response("语音时长超出限制", "duration 必须大于 0 且不超过 60 秒")
-                    return
-                # 校验起始秒（非负，支持小数；非法按 0 处理）
-                try:
-                    voice_start = float(voice_start) if voice_start is not None else None
-                except (TypeError, ValueError):
-                    self._send_error_response("无效的起始秒", "start 必须是非负数字（支持小数）")
-                    return
-                if voice_start is not None and voice_start < 0:
-                    voice_start = 0.0
+                    job.cleanup()
+                except OSError:
+                    logger.warning('Failed to remove owned download', exc_info=True)
 
-                local_voice_path = None
-                try:
-                    # 判断是否为远程文件
-                    if str(voice_path).startswith('http://') or str(voice_path).startswith('https://'):
-                        logger.info(f"检测到远程语音文件，开始下载：{voice_path}")
-                        try:
-                            local_voice_path = download_voice_file(voice_path)
-                            logger.info(f"语音文件下载成功：{local_voice_path}")
-                        except Exception as e:
-                            self._send_error_response("语音文件下载失败", str(e), status_code=500)
-                            return
-                    else:
-                        # 本地文件，验证文件是否存在
-                        if not os.path.exists(voice_path):
-                            self._send_error_response("语音文件不存在", f"本地语音文件不存在：{voice_path}")
-                            return
-                        local_voice_path = voice_path
-
-                    logger.info(f"收到语音发送请求：目标={chat_target}, 语音={local_voice_path}, 时长={duration}, 起始={voice_start}")
-
-                    # 发送语音
-                    success = self._submit_send(lambda: sender.send_voice(local_voice_path, chat_target, duration, voice_start), data, "voice")
-
-                    if success:
-                        logger.info(f"语音发送成功：{chat_target}")
-                        self._send_success_response({
-                            "status": "success",
-                            "message": "语音发送成功"
-                        })
-                    else:
-                        logger.error(f"语音发送失败：{chat_target}")
-                        self._send_error_response(
-                            "语音发送失败",
-                            "微信语音发送失败，请检查微信是否正常运行、是否已安装 VB-CABLE 并选中 CABLE Output 作为麦克风",
-                            status_code=500
-                        )
-                finally:
-                    # 发送完成后，由发送组件删除统一语音临时目录中的音频文件
-                    if local_voice_path and is_in_voice_temp_dir(local_voice_path):
-                        try:
-                            os.remove(local_voice_path)
-                            logger.info(f"已删除语音临时文件：{local_voice_path}")
-                        except OSError as e:
-                            logger.warning(f"删除语音临时文件失败：{local_voice_path}，原因：{e}")
-                sleep(0.1)
-                print("=" * 60)
-                return
-
-            # 处理文件发送
-            if has_file:
-                # 判断是否为远程文件
-                if file_path.startswith('http://') or file_path.startswith('https://'):
-                    logger.info(f"检测到远程文件，开始下载：{file_path}")
-                    try:
-                        local_file_path = download_file(file_path)
-                        logger.info(f"文件下载成功：{local_file_path}")
-                    except Exception as e:
-                        self._send_error_response("文件下载失败", str(e), status_code=500)
-                        return
-                else:
-                    # 本地文件，验证文件是否存在
-                    if not os.path.exists(file_path):
-                        self._send_error_response("文件不存在", f"本地文件不存在：{file_path}")
-                        return
-                    local_file_path = file_path
-                
-                logger.info(f"收到文件发送请求：目标={chat_target}, 文件={local_file_path}")
-                
-                # 发送文件
-                success = self._submit_send(lambda: sender.send_file(local_file_path, chat_target), data, "file")
-                
-                if success:
-                    logger.info(f"文件发送成功：{chat_target}")
-                    self._send_success_response({
-                        "status": "success",
-                        "message": "文件发送成功"
-                    })
-                else:
-                    logger.error(f"文件发送失败：{chat_target}")
-                    self._send_error_response(
-                        "文件发送失败",
-                        "微信文件发送失败，请检查微信是否正常运行",
-                        status_code=500
-                    )
-                sleep(0.1)
-                print("=" * 60)
-                return
-            
-            # 处理文本消息发送
-            if not isinstance(message_content, str):
-                self._send_error_response("无效的消息内容", "content 必须是字符串")
-                return
-            
-            logger.info("received text send request target=%s chars=%s", chat_target, len(message_content))
-            try:
-                # Exact-text plugins must not expand literal [[WX_AT:...]].
-                mention_plan = resolve_native_segments(data["native_segments"], data.get("group_id") or chat_target, message_content) if "native_segments" in data else (
-                    None if data.get("preserve_text") is True and data.get("resolve_mentions") is not True
-                    else parse_and_resolve_mentions(message_content, data.get("group_id") or chat_target)
-                )
-            except MentionMarkupError as exc:
-                self._send_error_response("Invalid @ marker", str(exc), status_code=400)
-                return
-
-            if mention_plan is None:
-                success = self._submit_send(
-                    lambda: sender.send_text(message_content, chat_target), data, "text"
-                )
-                display_content = message_content
-            else:
-                mention_segments, display_content = mention_plan
-                mention_count = sum(1 for item in mention_segments if item.get("type") == "mention")
-                logger.info(
-                    "resolved group-verified mention markers target=%s count=%s display=%s",
-                    chat_target, mention_count, display_content[:240],
-                )
-                success = self._submit_send(
-                    lambda: sender.send_text_with_mentions(mention_segments, chat_target),
-                    data,
-                    "text",
-                )
-
-            if success:
-                logger.info("text send succeeded: %s", chat_target)
-                self._send_success_response({
-                    "status": "success",
-                    "message": "Message sent",
-                    "display_content": display_content,
-                })
-            else:
-                logger.error(f"消息发送失败：{chat_target}")
-                self._send_error_response(
-                    "消息发送失败",
-                    "微信消息发送失败，请检查微信是否正常运行",
-                    status_code=500
-                )
-            sleep(0.1)
-            print("=" * 60)
-        
-        except Exception as e:
-            logger.error(f"处理请求失败：{e}", exc_info=True)
-            self._send_error_response("服务器内部错误", str(e), status_code=500)
-    
     def do_GET(self):
         """处理 GET 请求（用于测试）"""
         try:
@@ -364,7 +221,11 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
                 self._send_cors_headers()
                 self.end_headers()
                 self._write_json_body({"service": "wxsendhook", **state,
-                                       "wechatReady": bool(ready), "lastSendOk": self._last_send_ok})
+                                       "wechatReady": bool(ready), "lastSendOk": self._last_send_ok,
+                                       "backend": "pyautogui-win-d", "targetVerification": False,
+                                       "screenshots": False, "nativeVoice": True,
+                                       "voiceInputMode": "foreground-left-shift",
+                                       "voiceDeliveryVerification": False})
                 return
             # Safe policy check used before a bulk sender starts: no desktop/UI.
             if parsed_path.path.strip('/') == 'queue/status':
@@ -391,6 +252,8 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
                 result = {
                     "service": "WeChat Voice Status API",
                     "dry_run": os.environ.get('WECHAT_SENDER_DRY_RUN', '0') == '1',
+                    "input_mode": "foreground-left-shift",
+                    "delivery_verification": False,
                     "virtual_mic": injector.describe(),
                 }
                 self.send_response(200 if injector.is_available() else 503)
@@ -400,104 +263,17 @@ class WeChatHookHandler(BaseHTTPRequestHandler):
                 self._write_json_body(result)
                 return
 
-            # /test 路径：测试微信窗口状态
+            # Diagnostic reads must never change the active conversation.
             if parsed_path.path.strip('/') == 'test':
-                logger.info("收到测试请求")
-
-                # 退到桌面
-                pyautogui.hotkey('win', 'd')
-                
-                # 创建发送器实例并执行测试
                 sender = self._get_sender()
-                
-                result = {
-                    "service": "WeChat Test API",
-                    "tests": []
-                }
-                
-                # 测试 1：查找微信进程
-                try:
-                    if sender.find_target_process():
-                        result["tests"].append({
-                            "name": "微信进程查找",
-                            "status": "success",
-                            "message": "✅ 个人微信进程查找成功",
-                            "pid": sender.wechat_pid
-                        })
-                    else:
-                        result["tests"].append({
-                            "name": "微信进程查找",
-                            "status": "failed",
-                            "message": "❌ 个人微信进程查找失败"
-                        })
-                except Exception as e:
-                    result["tests"].append({
-                        "name": "微信进程查找",
-                        "status": "error",
-                        "message": f"❌ 个人微信进程查找异常：{e}"
-                    })
-                
-                # 测试 2：查找微信窗口
-                try:
-                    if sender._find_wechat_windows():
-                        result["tests"].append({
-                            "name": "微信窗口查找",
-                            "status": "success",
-                            "message": "✅ 个人微信窗口查找成功",
-                            "window_hwnd": sender.main_window_hwnd,
-                            "window_title": win32gui.GetWindowText(sender.main_window_hwnd) if sender.main_window_hwnd and win32gui.IsWindow(sender.main_window_hwnd) else None
-                        })
-                    else:
-                        result["tests"].append({
-                            "name": "微信窗口查找",
-                            "status": "failed",
-                            "message": "❌ 个人微信窗口查找失败"
-                        })
-                except Exception as e:
-                    result["tests"].append({
-                        "name": "微信窗口查找",
-                        "status": "error",
-                        "message": f"❌ 个人微信窗口查找异常：{e}"
-                    })
-                
-                # 测试 3：激活窗口
-                try:
-                    if sender.activate_application():
-                        result["tests"].append({
-                            "name": "微信窗口激活",
-                            "status": "success",
-                            "message": "✅ 窗口激活成功"
-                        })
-                    else:
-                        result["tests"].append({
-                            "name": "微信窗口激活",
-                            "status": "failed",
-                            "message": "❌ 窗口激活失败"
-                        })
-                except Exception as e:
-                    result["tests"].append({
-                        "name": "微信窗口激活",
-                        "status": "error",
-                        "message": f"❌ 窗口激活异常：{e}"
-                    })
-                
-                # 清理资源
-                sender.cleanup()
-                sleep(0.1)
-                print("=" * 60)
-                
-                # 判断总体状态
-                all_success = all(test["status"] == "success" for test in result["tests"])
-                result["overall_status"] = "success" if all_success else "failed"
-                
-                self.send_response(200 if all_success else 500)
+                self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
-                self._send_cors_headers()
                 self.end_headers()
-                
-                self._write_json_body(result)
+                self._write_json_body({'service': 'WeChat background sender',
+                                       'wechatReady': sender.readiness(),
+                                       'details': sender.get_debug_info()})
                 return
-            
+
             # 其他路径返回 404
             self._send_error_response("未找到请求的资源", f"未知路径：{parsed_path.path}")
         
@@ -588,13 +364,10 @@ def run_server(
 
     idle_account = _configured_idle_account(config)
     sender_section = config.get("wechat_sender") if isinstance(config, dict) and isinstance(config.get("wechat_sender"), dict) else {}
-    # Automatic UI restoration is opt-in. It can move the WeChat window while
-    # a second request is arriving; normal sends must never trigger that race.
-    auto_restore_idle = bool(
-        sender_section.get("auto_restore_idle", False)
-        or sender_section.get("restore_idle_account", False)
-        or (config.get("auto_restore_idle", False) if isinstance(config, dict) else False)
-    )
+    # Restore after the serialized idle grace period unless explicitly disabled.
+    auto_restore_idle = bool(sender_section.get('auto_restore_idle',
+        sender_section.get('restore_idle_account',
+            config.get('auto_restore_idle', True) if isinstance(config, dict) else True)))
 
     def _restore_idle_account():
         logger.info("send queue idle callback fired; target_account=%r", idle_account)

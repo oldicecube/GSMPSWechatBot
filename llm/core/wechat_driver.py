@@ -123,11 +123,15 @@ class WechatShellDriver(PlatformIODriver):
             if not operations and not dropped_quote_count and not dropped_controls:
                 raise ValueError("Empty WeChat outbound message")
             sent_operations = []
-            for operation in operations:
-                ok, error = await asyncio.to_thread(send, target=target, source_platform=message.platform, **operation)
+            if operations:
+                ok, error = await asyncio.to_thread(
+                    send, target=target, source_platform=message.platform, mode='wechat_batch',
+                    operations=operations, recipient_id=recipient_id,
+                    account_id=self.descriptor.account_id,
+                    request_id='maibot:' + str(message.message_id))
                 if not ok:
                     raise RuntimeError(f"WeChat delivery failed after {len(sent_operations)}/{len(operations)} segments: {error}")
-                sent_operations.append(operation)
+                sent_operations.extend(operations)
             receipt = DeliveryReceipt(message.message_id, route_key, DeliveryStatus.SENT if operations else DeliveryStatus.DROPPED,
                                       driver_id=self.driver_id, driver_kind=self.descriptor.kind,
                                       metadata={"operations": operations, "quote_mode": quote_mode, "dropped_quote_count": dropped_quote_count,

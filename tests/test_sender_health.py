@@ -29,6 +29,9 @@ class SenderHealthTests(unittest.TestCase):
                         return json.load(response)
                 hook.WeChatHookHandler._last_send_ok = None
                 self.assertTrue(state()['wechatReady'])
+                self.assertTrue(state()['nativeVoice'])
+                self.assertEqual(state()['voiceInputMode'], 'foreground-left-shift')
+                self.assertFalse(state()['voiceDeliveryVerification'])
                 self.assertIsNone(state()['lastSendOk'])
                 self.assertFalse(handler._submit_send(lambda: False, {}, 'health-test'))
                 self.assertFalse(state()['lastSendOk'])
@@ -50,6 +53,15 @@ class SenderHealthTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
             worker.join(3)
+
+    def test_active_sender_keeps_legacy_win_d_submission_path(self):
+        sender = WeChatSenderV3()
+        with patch('core.wechat_sender.wechat_sender_v3.pyautogui') as gui, \
+             patch.object(sender, 'initialize', return_value=True), \
+             patch.object(sender, 'send_message', return_value=True), \
+             patch.object(sender, 'cleanup', return_value=True):
+            self.assertTrue(sender.send_text('text', 'A'))
+        gui.hotkey.assert_any_call('win', 'd')
 
     def test_readiness_requires_active_default_desktop_and_responsive_window(self):
         sender = WeChatSenderV3()

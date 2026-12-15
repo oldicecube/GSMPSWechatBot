@@ -2,6 +2,7 @@ import json
 import os
 import sqlite3
 import threading
+from contextlib import closing
 from datetime import datetime
 
 
@@ -59,6 +60,18 @@ def _connect():
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL,
             last_sign_at TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS shell_command_usage (
+            wxid TEXT NOT NULL,
+            command TEXT NOT NULL,
+            successful_uses INTEGER NOT NULL DEFAULT 0,
+            first_used_at TEXT,
+            last_used_at TEXT,
+            PRIMARY KEY(wxid, command)
         )
         """
     )
@@ -614,6 +627,63 @@ def user_points_try_spend(wxid, amount):
             )
             row = conn.execute("SELECT points FROM user_points WHERE wxid = ?", (wxid,)).fetchone()
     return bool(cursor.rowcount), (float(row[0]) if row else 0.0)
+
+def command_usage_get_count(wxid, command):
+    """Return successful billable uses for one canonical user and command."""
+    from utils.account_identity import bound_user
+    wxid = bound_user(wxid)
+    command = str(command or '').strip()
+    if not wxid or not command:
+        return 0
+    with _LOCK:
+        with _connect() as conn:
+            row = conn.execute(
+                "SELECT successful_uses FROM shell_command_usage WHERE wxid=? AND command=?",
+                (str(wxid).strip(), command),
+            ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def user_points_try_spend_for_command(wxid, command, first_amount, repeat_amount):
+    """Atomically choose first/repeat price, debit points, and record success."""
+    from utils.account_identity import bound_user
+    wxid = bound_user(wxid)
+    command = str(command or '').strip()
+    if not wxid or not command:
+        return False, 0.0, 0.0, 0
+    wxid = str(wxid).strip()
+    first_amount = float(first_amount)
+    repeat_amount = float(repeat_amount)
+    if first_amount < 0 or repeat_amount < 0:
+        return False, 0.0, 0.0, 0
+    now = datetime.now().isoformat()
+    with _LOCK, closing(_connect()) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        usage = conn.execute(
+            "SELECT successful_uses,first_used_at FROM shell_command_usage WHERE wxid=? AND command=?",
+            (wxid, command),
+        ).fetchone()
+        uses = int(usage[0]) if usage else 0
+        amount = first_amount if uses == 0 else repeat_amount
+        points = conn.execute("SELECT points FROM user_points WHERE wxid=?", (wxid,)).fetchone()
+        remaining = float(points[0]) if points else 0.0
+        if not points or remaining < amount:
+            conn.rollback()
+            return False, remaining, amount, uses
+        conn.execute(
+            "UPDATE user_points SET points=points-?,updated_at=? WHERE wxid=?",
+            (amount, now, wxid),
+        )
+        conn.execute(
+            "INSERT INTO shell_command_usage(wxid,command,successful_uses,first_used_at,last_used_at) "
+            "VALUES(?,?,1,?,?) ON CONFLICT(wxid,command) DO UPDATE SET "
+            "successful_uses=shell_command_usage.successful_uses+1,last_used_at=excluded.last_used_at",
+            (wxid, command, now, now),
+        )
+        row = conn.execute("SELECT points FROM user_points WHERE wxid=?", (wxid,)).fetchone()
+        conn.commit()
+    return True, float(row[0]) if row else 0.0, amount, uses + 1
+
 
 def user_points_set(wxid, amount):
     """设置用户积分（覆盖），返回新积分值"""

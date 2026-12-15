@@ -1,5 +1,7 @@
 @echo off
 chcp 65001 >nul
+if "%PYTHONUTF8%"=="" set "PYTHONUTF8=1"
+if "%PYTHONIOENCODING%"=="" set "PYTHONIOENCODING=utf-8"
 title Wechat Bot
 
 echo ============================================
@@ -81,6 +83,7 @@ python main.py
 
 echo.
 echo [WARN] Exited, restarting in 3 seconds...
-timeout /t 3 >nul
+:: timeout requires console input and fails under a redirected/background launcher.
+python -c "import time; time.sleep(3)"
 
 goto loop

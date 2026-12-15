@@ -75,3 +75,17 @@ current enabled utils/VLM endpoints without loading the broken native DB runtime
 This does not modify production model settings, bypass moderation/review, test native
 MCP hosting, or send messages to groups. See per-run traces rather than treating unit
 regressions or successful image generation as proof of visual accuracy.
+
+## `/christ` 圣诞图片派生命令
+
+在动漫社群发送 `/christ [可选要求]`，随后紧接发送一张静态图片，横图、竖图和方图均可。命令固定使用
+`gpt-image-2.6`，并根据参考图方向选择接近的横图、竖图或方图画布，以参考图做 `/images/edits`：
+
+- 人物主体存在时为人物添加自然贴合透视的圣诞帽；
+- 根据姿势、服装和语境决定是否调整圣诞服饰，不适合时保持原服装；
+- 根据画面决定是否改为圣诞背景，没有人物主体时只改场景圣诞氛围，不凭空添加人物；
+- 始终保留原主体、构图、人物占比、画风和空间关系；
+- 命令后的文字仅作为从属补充参考，不能覆盖硬约束。
+
+每位绑定用户首次成功生成消耗 10 积分，此后每次成功生成消耗 50 积分。等待图片、
+图片校验失败、生成失败或发送确认失败均不计次数、不扣积分。

@@ -14,7 +14,9 @@ import threading
 from typing import Any, Dict, Optional
 
 # Keep the package importable when this module is launched from a subdirectory.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_repository_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if _repository_root not in sys.path:
+    sys.path.insert(0, _repository_root)
 
 _server_lock = threading.RLock()
 _startup_lock = threading.Lock()

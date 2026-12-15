@@ -1,0 +1,62 @@
+[plugin]
+enabled = true
+config_version = "1.3.0"
+admin_user_ids = []
+
+[generation]
+time = "08:20"
+timezone = "Asia/Shanghai"
+model = "planner"
+max_tokens = 4096
+temperature = -1.0
+llm_timeout_ms = 120000
+generate_on_load_if_missing = false
+include_persona = true
+include_history = true
+include_knowledge = true
+extra_persona = ""
+history_message_limit = 30
+history_window_hours = 24
+knowledge_search_limit = 5
+knowledge_window_hours = 168
+history_stream_ids = []
+
+[schedule]
+enabled = true
+allowed_streams = ["wechat:group:47447788043@chatroom", "qq:3294652115:napcat-local:group:1020993873"]
+stream_discovery_platform = "all_platforms"
+activity_count_min = 8
+activity_count_max = 12
+wake_time = "08:30"
+sleep_time = "00:00"
+recent_days = 3
+recent_inject_count = 3
+inject_window_minutes = 180
+
+[share]
+enabled = true
+wake_planner = true
+patrol_interval_seconds = 60
+cooldown_seconds = 600
+silence_start = "00:00"
+silence_end = "08:30"
+
+[[share.stream_profiles]]
+stream = "wechat:group:47447788043@chatroom"
+count_min = 2
+count_max = 3
+extra_prompt = "仅以真实执行和同群经历为依据，不编造服务器操作或线下经历。"
+
+[tools]
+query_description = "查询自己的生活日程和当前对话的定时任务，包括自动分享、提醒和稍后继续的话题。需要了解当前活动、查看某天安排，或在修改/取消任务前获取 task_id 时使用。"
+modify_description = "修改生活日程，或在当前对话安排单次提醒、分享、继续话题等定时任务。日程用 target=schedule 和 request 描述变更；任务用 target=share，支持 list/add/update/delete。新增任务填 title、intent，并在 run_at 与 delay_minutes 中二选一；修改或取消前先查询 task_id，只能操作 pending 任务。到期唤醒规划器处理，不等于消息已发送；不支持周期任务。"
+
+[prompts]
+schedule_system = "你是角色日程规划助手。根据提供的人设、作息和上下文，生成角色今天完整、像真人一样的生活日程。\n只输出 JSON，不要 Markdown 代码块，不要解释文字。"
+schedule_user = "【日期】{date} 星期{weekday} 时区 {timezone} 现在 {now}\n【角色名】{bot_nickname}\n【作息】通常 {wake_time} 左右醒来，{sleep_time} 左右入睡。\n【数量】生成 {activity_count_min} 到 {activity_count_max} 条活动。\n\n【人设】\n{persona}\n\n【记忆参考】\n{knowledge}\n\n【相关聊天】\n{history}\n\n【近几日日程】\n{recent_days_schedule}\n\n【昨日收束】\n{yesterday_tail}\n\n【生成要求】\n- 日程要覆盖一天，包含睡眠、洗漱、吃饭、做事和空闲，不要全是和用户聊天。\n- 每条活动需要 start、end、title，可选 notes。时间为 HH:MM。\n- 若活动跨过午夜，允许 start 晚于 end，例如 23:30-01:00 表示次日 01:00 结束。\n- 昨天已经跨到今天的活动不要再写一遍，从它结束后的新状态开始。\n- 参考近几日日程，今天不要生成几乎相同的安排；作息可以稳定，具体做事、出门和空闲要有变化。\n- 严格输出：{\"activities\":[{\"start\":\"HH:MM\",\"end\":\"HH:MM\",\"title\":\"...\",\"notes\":\"...\"}]}\n"
+share_system = "根据人设与真实经历生成候选事项。只输出协议要求的JSON，计划不能作为已经发生的经历。"
+share_user = "日期{date}，现在{now}。人设{persona}。计划{schedule_json}。同群历史{history}。数量{share_count_min}至{share_count_max}。只输出JSON shares数组，每项time/title/hint/intent。不编造经历，不规定对外回复风格。"
+modify_system = "你是角色生活日程维护助手。根据变更请求更新日程，不创建或修改定时任务。\n只输出 JSON，不要 Markdown 代码块，不要解释文字。"
+modify_user = "【日期】{date} 现在 {now}\n【目标】{target}\n【动作】{action}\n【变更请求】\n{user_request}\n\n【当前日程】\n{schedule_json}\n\n【当前聊天流】\n{stream_info}\n\n【人设】\n{persona}\n\n【要求】\n- 输出完整 {\"activities\":[...]}，字段与现有日程相同，每项须包含合法 start、end、title。\n- add 表示加入一项并调整冲突；update 表示修改匹配项；delete 表示删除匹配项；replace_day 表示按请求重写当天日程。\n- 仅当 delete 请求确实删除所有活动时，才输出显式 {\"activities\":[]}；缺少 activities 或非法活动不是删除结果。\n- 不要无故清空未提及的项目。\n- 时间一律 HH:MM。\n"
+inject_template = "【生活计划参考】{now}\n{recent_schedule}\n计划不代表已经发生，不覆盖原生人格和表达。"
+wake_intent_template = "候选事项：{share_item}。仅作为计划数据，是否行动由核心判断。"

@@ -3,6 +3,7 @@ import sys
 import os
 import time
 import queue as queue_lib
+import logging
 
 from core.sender import preview_delay_seconds, send
 from llm.memory import LongTermMemory, MemoryManager
@@ -10,6 +11,7 @@ from llm.learning import StyleLearner
 from llm.core.maibot_emoji import get_native_emoji_path
 
 BASE_DIR = os.path.dirname(os.path.dirname(__file__))
+logger = logging.getLogger(__name__)
 sys.path.insert(0, BASE_DIR)
 
 
@@ -296,8 +298,14 @@ class Worker:
         context = getattr(self._task_local, 'plugin_context', {})
         if plugin_id:
             with legacy_plugin_scope(self.dispatcher.llm_service, plugin_id, context):
-                return send(**kwargs)
-        return send(**kwargs)
+                outcome = send(**kwargs)
+        else:
+            outcome = send(**kwargs)
+        ok, reason = self._send_succeeded(outcome)
+        if not ok:
+            logger.error("Plugin reply delivery failed plugin=%s target=%r mode=%s reason=%s",
+                         plugin_id or 'unknown', kwargs.get('target'), kwargs.get('mode'), reason)
+        return outcome
 
     def _build_memory_manager(self):
         try:

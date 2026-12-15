@@ -1,7 +1,7 @@
 """/emoji: expressive Emoji injection guided by the prompt.
 
 Plain-text output is preferred; legacy JSON envelopes are unwrapped when present.
-Original-text preservation is a prompt instruction, not an acceptance check.
+Original-text preservation and multi-point Emoji density are validated before output.
 """
 
 from __future__ import annotations
@@ -12,14 +12,13 @@ WEBUI_CONFIG = {'version': 1, 'fields': {}}
 
 import json
 import logging
+import math
 import re
 
+import emoji as emoji_pkg
+
 from llm.config import get_llm_config
-from llm.core.response_parser import (
-    BALANCE_ERROR_MESSAGE,
-    is_insufficient_balance_error,
-    load_json_lenient,
-)
+from llm.core.response_parser import load_json_lenient
 
 COMMAND = "/emoji"
 
@@ -83,6 +82,106 @@ _LOGGER = logging.getLogger(__name__)
 _OUTPUT_KEYS = ("messages", "text", "content", "result", "output")
 _ENVELOPE_START = re.compile(r'^\s*\{\s*"(?:messages|text|content|result|output)"\s*:')
 _JSON_FENCE = re.compile(r"\A[ \t\r\n]*```(?:json)?[ \t]*\r?\n(?P<body>[\s\S]*?)\r?\n```[ \t\r\n]*\Z", re.I)
+
+
+_DEFAULT_FALLBACK_EMOJIS = tuple(chr(code) for code in (
+    0x1F62D, 0x1F629, 0x1F631, 0x1F92F, 0x1F974, 0x1F921,
+    0x1F4A5, 0x1F300, 0x1F9D0, 0x1F644, 0x1FAE0, 0x1F5FF,
+))
+
+
+def _strip_emojis(text: str) -> str:
+    """Remove complete emoji graphemes while preserving every other character."""
+    return emoji_pkg.replace_emoji(str(text), replace="")
+
+
+def _emoji_count(text: str) -> int:
+    return int(emoji_pkg.emoji_count(str(text)))
+
+
+def _emoji_texts(text: str) -> list[str]:
+    return [str(item["emoji"]) for item in emoji_pkg.emoji_list(str(text))]
+
+
+def _is_subsequence(source: str, candidate: str) -> bool:
+    """True when candidate preserves source in order with possible insertions."""
+    iterator = iter(candidate)
+    return all(any(candidate_char == source_char for candidate_char in iterator)
+               for source_char in source)
+
+
+def _minimum_added_emojis(source: str) -> int:
+    """Require genuinely multi-point injection without making short input absurd."""
+    meaningful = sum(1 for char in source if not char.isspace())
+    if meaningful <= 2:
+        return 1
+    return max(2, min(32, math.ceil(meaningful / 6)))
+
+
+def _validate_injection(source: str, candidate: str) -> tuple[bool, str]:
+    """Enforce source preservation and a useful minimum added-emoji density."""
+    if _strip_emojis(candidate) != _strip_emojis(source):
+        return False, "non-emoji source text changed"
+    if not _is_subsequence(source, candidate):
+        return False, "original character order or original emoji changed"
+    added = _emoji_count(candidate) - _emoji_count(source)
+    required = _minimum_added_emojis(source)
+    if added < required:
+        return False, f"too few added emoji: got {added}, need {required}"
+    return True, ""
+
+
+def _fallback_inject(source: str, candidates: list[str], required: int) -> str:
+    """Insert emoji into the untouched source when model retries remain invalid."""
+    pool: list[str] = []
+    for candidate in candidates:
+        for token in _emoji_texts(candidate):
+            if token not in pool:
+                pool.append(token)
+    for token in _DEFAULT_FALLBACK_EMOJIS:
+        if token not in pool:
+            pool.append(token)
+    if not pool:
+        pool = list(_DEFAULT_FALLBACK_EMOJIS)
+
+    protected: set[int] = set()
+    for item in emoji_pkg.emoji_list(source):
+        protected.update(range(int(item["match_start"]) + 1, int(item["match_end"])))
+    boundaries = []
+    for position in range(len(source) + 1):
+        if position in protected:
+            continue
+        if 0 < position < len(source) and source[position - 1] == "\r" and source[position] == "\n":
+            continue
+        boundaries.append(position)
+    if not boundaries:
+        boundaries = [len(source)]
+
+    punctuation = frozenset(",.!?;:\n\r\uFF0C\u3002\uFF01\uFF1F\uFF1B\uFF1A")
+    positions: list[int] = []
+    span = len(source) + 1
+    for index in range(required):
+        target = round((index + 1) * span / (required + 1))
+        available = [position for position in boundaries if position not in positions]
+        if not available:
+            break
+        position = min(available, key=lambda value: (
+            abs(value - target), 0 if value and source[value - 1] in punctuation else 1, value
+        ))
+        positions.append(position)
+    while len(positions) < required:
+        positions.append(positions[-1] if positions else len(source))
+
+    insertions: dict[int, list[str]] = {}
+    for index, position in enumerate(positions[:required]):
+        insertions.setdefault(position, []).append(pool[index % len(pool)])
+
+    output: list[str] = []
+    for position in range(len(source) + 1):
+        output.extend(insertions.get(position, ()))
+        if position < len(source):
+            output.append(source[position])
+    return "".join(output)
 
 
 def _envelope_text(payload) -> str | None:
@@ -152,7 +251,8 @@ def _extract_message(response_text: str) -> str | None:
     return text
 
 
-def _request_messages(source: str) -> list[dict[str, str]]:
+def _request_messages(source: str, *, previous: str | None = None,
+                      required: int | None = None) -> list[dict[str, str]]:
     # The user's original text follows an explicit transformation request,
     # not an ambiguous instruction to "process" a JSON source field.
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
@@ -160,12 +260,23 @@ def _request_messages(source: str) -> list[dict[str, str]]:
         messages.append({"role": "user", "content": _INPUT_TASK + original})
         messages.append({"role": "assistant", "content": transformed})
     messages.append({"role": "user", "content": _INPUT_TASK + source})
+    if previous is not None:
+        minimum = max(1, int(required or 1))
+        messages.append({"role": "assistant", "content": previous})
+        messages.append({"role": "user", "content": (
+            f"The previous output is invalid. Preserve every original character exactly, "
+            f"including existing emoji and line breaks, and insert at least {minimum} additional "
+            "emoji at distinct meaningful positions. Do not return only emoji and do not explain.\n\n"
+            + _INPUT_TASK + source
+        )})
     return messages
 
 
-def _call_model(source: str) -> str:
+def _call_model(source: str, *, previous: str | None = None,
+                required: int | None = None) -> str:
     from llm.core.native_model_bridge import shell_generate
-    return str(shell_generate(_request_messages(source), task_name="utils").content or "")
+    messages = _request_messages(source, previous=previous, required=required)
+    return str(shell_generate(messages, task_name="utils", temperature=0.7).content or "")
 
 
 def handle(content, context):
@@ -177,25 +288,53 @@ def handle(content, context):
     if not source:
         return "用法：/emoji <原文>"
 
+    required = _minimum_added_emojis(source)
+    candidates: list[str] = []
+    result: str | None = None
+    valid = False
+    reason = ""
+
     try:
         llm_config = get_llm_config()
     except Exception as error:
-        return f"❌ 读取 LLM 配置失败：{error}"
-    if not llm_config.get("enabled"):
-        return "❌ LLM 功能未启用，无法注入 Emoji"
+        _LOGGER.warning("[EMOJI OUTPUT] config unavailable; using local fallback: %s", type(error).__name__)
+        llm_config = {"enabled": False}
+    if llm_config.get("enabled"):
+        try:
+            response_text = _call_model(source, required=required)
+            result = _extract_message(response_text)
+            if result is not None:
+                candidates.append(result)
+            valid, reason = _validate_injection(source, result or "")
+        except Exception as error:
+            reason = f"model request failed: {type(error).__name__}: {error}"
+            _LOGGER.warning("[EMOJI OUTPUT] %s; using local fallback", reason)
+        if not valid and result is not None:
+            _LOGGER.warning("[EMOJI OUTPUT] invalid first attempt: %s; source_chars=%s candidate_chars=%s",
+                            reason, len(source), len(result or ""))
+            try:
+                response_text = _call_model(source, previous=result or "", required=required)
+                retry_result = _extract_message(response_text)
+                if retry_result is not None:
+                    result = retry_result
+                    candidates.append(result)
+                valid, reason = _validate_injection(source, result or "")
+            except Exception as error:
+                reason = f"model retry failed: {type(error).__name__}: {error}"
+                _LOGGER.warning("[EMOJI OUTPUT] %s; using local fallback", reason)
+    else:
+        reason = "LLM disabled or unavailable"
 
-    try:
-        response_text = _call_model(source)
-    except Exception as error:
-        if is_insufficient_balance_error(error):
-            return BALANCE_ERROR_MESSAGE
-        return f"❌ LLM 请求失败：{error}"
-
-    result = _extract_message(response_text)
-    if result is None:
+    if not valid:
+        _LOGGER.warning("[EMOJI OUTPUT] applying local source-preserving fallback: %s", reason)
+        result = _fallback_inject(source, candidates, required)
+        valid, reason = _validate_injection(source, result)
+    if not valid:
+        _LOGGER.error("[EMOJI OUTPUT] fallback validation failed: %s", reason)
         return _INVALID_OUTPUT_MESSAGE
     if not result:
         return _EMPTY_OUTPUT_MESSAGE
+
     return {
         "target": context.get("group") or context.get("user"),
         "content": result,

@@ -28,7 +28,8 @@ def claim_sign(wxid, amount):
 from utils.sqlite_store import (
     user_points_get, user_points_add, user_points_set,
     user_points_set_sign, user_points_get_sign_date, user_points_try_spend,
-    user_points_all_wxids,
+    user_points_all_wxids, command_usage_get_count,
+    user_points_try_spend_for_command,
 )
 
 
@@ -79,3 +80,19 @@ def has_signed_today(wxid):
 def try_spend_points(wxid, amount):
     """Atomically spend points; returns (success, remaining_points)."""
     return user_points_try_spend(wxid, amount)
+
+
+def get_command_usage_count(wxid, command):
+    """Return prior successful billable generations for one command."""
+    return command_usage_get_count(wxid, command)
+
+
+def get_command_cost(wxid, command, first_amount, repeat_amount):
+    """Return the price and prior-success count for the next invocation."""
+    used = get_command_usage_count(wxid, command)
+    return (float(first_amount) if used == 0 else float(repeat_amount)), used
+
+
+def try_spend_command_points(wxid, command, first_amount, repeat_amount):
+    """Atomically settle a successful command, including first/repeat pricing."""
+    return user_points_try_spend_for_command(wxid, command, first_amount, repeat_amount)

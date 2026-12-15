@@ -19,7 +19,7 @@ import soundfile as sf
 logger = logging.getLogger(__name__)
 
 
-def download_file(url: str) -> str:
+def download_file(url: str, *, unique: bool = False) -> str:
     """
     从HTTP/HTTPS地址下载文件到临时目录
 
@@ -41,6 +41,9 @@ def download_file(url: str) -> str:
         # 创建临时目录（如果不存在）
         Path(temp_dir).mkdir(parents=True, exist_ok=True)
         temp_path = os.path.join(temp_dir, filename)
+        if unique:
+            import uuid
+            temp_path = os.path.join(temp_dir, uuid.uuid4().hex + '_' + filename)
 
         # 下载文件
         headers = {
@@ -54,6 +57,8 @@ def download_file(url: str) -> str:
         print(f"文件已下载到: {temp_path}")
         return temp_path
     except Exception as e:
+        if unique and 'temp_path' in locals():
+            Path(temp_path).unlink(missing_ok=True)
         raise Exception(f"下载文件失败: {e}")
 
 

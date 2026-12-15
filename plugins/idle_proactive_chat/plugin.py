@@ -76,6 +76,7 @@ class ChatState:
     waiting_for_reply: bool = False
     backoff_attempts: int = 0
     last_error_at: float = 0.0
+    policy_retry_at: float = 0.0
 
     @classmethod
     def from_dict(cls, data: Any) -> "ChatState":
@@ -89,6 +90,7 @@ class ChatState:
             waiting_for_reply=bool(data.get("waiting_for_reply", False)),
             backoff_attempts=max(0, _coerce_int(data.get("backoff_attempts"), 0)),
             last_error_at=_coerce_float(data.get("last_error_at"), 0.0),
+            policy_retry_at=_coerce_float(data.get("policy_retry_at"), 0.0),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -547,6 +549,8 @@ class IdleProactiveChatPlugin(MaiBotPlugin):
         due_chats: list[tuple[float, ResolvedChat]] = []
         for stream_id, chat in self._resolved_chats.items():
             state = self._get_state(stream_id, default_last_inbound_at=now)
+            if state.policy_retry_at > now:
+                continue
             if state.last_error_at and now - state.last_error_at < self.config.idle.failure_retry_seconds:
                 continue
 
@@ -580,20 +584,23 @@ class IdleProactiveChatPlugin(MaiBotPlugin):
         }
 
         try:
-            await self.ctx.maisaka.append_context(
+            appended = await self.ctx.maisaka.append_context(
                 chat.stream_id,
                 [{"type": "text", "content": facts_text}],
                 visible_text=facts_text,
                 source_kind="plugin:idle_proactive_chat",
                 message_id=f"idle-proactive-chat:{chat.stream_id}:{int(now)}",
             )
-            result = await self.ctx.maisaka.trigger_proactive(
-                chat.stream_id,
-                intent,
-                reason="聊天流长时间没有新入站消息",
-                priority="high",
-                metadata=metadata,
-            )
+            if isinstance(appended, dict) and appended.get("success") is False:
+                result = appended
+            else:
+                result = await self.ctx.maisaka.trigger_proactive(
+                    chat.stream_id,
+                    intent,
+                    reason="聊天流长时间没有新入站消息",
+                    priority="high",
+                    metadata=metadata,
+                )
         except Exception as exc:
             state.last_error_at = now
             self._save_states()
@@ -601,6 +608,11 @@ class IdleProactiveChatPlugin(MaiBotPlugin):
             return False
 
         if isinstance(result, dict) and result.get("success") is False:
+            if result.get("error_code") == "adapter_policy_denied":
+                state.policy_retry_at = now + 300
+                self._save_states()
+                self._get_logger().debug("跳过未启用的主动聊天目标: %s", chat.stream_id)
+                return False
             state.last_error_at = now
             self._save_states()
             self._get_logger().warning("静默主动发言主动任务触发失败: %s", result.get("error"))
@@ -610,6 +622,7 @@ class IdleProactiveChatPlugin(MaiBotPlugin):
         state.waiting_for_reply = True
         state.backoff_attempts = max(0, state.backoff_attempts) + 1
         state.last_error_at = 0.0
+        state.policy_retry_at = 0.0
         self._save_states()
         self._get_logger().info("已触发静默主动发言: stream_id=%s idle_seconds=%s", chat.stream_id, idle_seconds)
         return True

@@ -2,6 +2,7 @@ import os
 import random
 import threading
 import time
+from contextlib import nullcontext
 
 import requests
 from mcrcon import MCRcon
@@ -156,7 +157,7 @@ def _apply_send_delay(mode, delay_seconds=None):
 # =========================
 # 💬 统一发送入口
 # =========================
-def send(target, content=None, file_path=None, mode="wechat_text", rcon=None, delay_seconds=None, duration=None, voice_start=None, preserve_text=False, resolve_mentions=False, group_id=None, native_segments=None, source_platform=None):
+def send(target, content=None, file_path=None, mode="wechat_text", rcon=None, delay_seconds=None, duration=None, voice_start=None, preserve_text=False, resolve_mentions=False, group_id=None, native_segments=None, source_platform=None, operations=None, request_id=None, account_id=None, recipient_id=None):
     """
     mode:
         wechat_text
@@ -172,6 +173,8 @@ def send(target, content=None, file_path=None, mode="wechat_text", rcon=None, de
         if str(target).startswith('qq:') and platform != 'qq':
             return False, 'Explicit QQ destination cannot use another platform sender'
         if platform == 'qq':
+            if mode == 'wechat_batch':
+                return False, 'WeChat batches cannot be routed through QQ'
             from core.shell_platform_bridge import context_for_target, send_output_sync
             context = execution.get('context')
             if not context and str(target).startswith('qq:'):
@@ -191,7 +194,9 @@ def send(target, content=None, file_path=None, mode="wechat_text", rcon=None, de
                        'group_id':str(target), 'sessionId':str(target)}
             if context_override(context, 'plugins_enabled' if execution.get('plugin_id') else 'llm_enabled') is False:
                 return False, 'Group feature is disabled in MaiBot WebUI'
-    with _SEND_LOCK:
+    # wxSend's single UI worker owns serialization. Do not hold the caller
+    # lock while waiting for HTTP: other requests must reach its live queue.
+    with (nullcontext() if mode.startswith('wechat_') else _SEND_LOCK):
         try:
             if str(os.environ.get("MAIBOT_INTERCEPT_SEND", "")).strip().lower() in {"1", "true", "yes", "on"} and mode.startswith("wechat_"):
                 print(f"[SEND INTERCEPT] target={target} mode={mode}", flush=True)
@@ -222,6 +227,44 @@ def send(target, content=None, file_path=None, mode="wechat_text", rcon=None, de
                 if result and result[0]:
                     _notify_send_listeners(target, mode, content=content)
                 return result
+
+            if mode == 'wechat_batch':
+                if not isinstance(operations, list) or not operations:
+                    return False, 'batch operations are required'
+                payloads = []
+                for operation in operations:
+                    op = dict(operation)
+                    kind = op.pop('mode', None)
+                    if kind == 'wechat_text':
+                        text = op.pop('content', '')
+                        if _is_invalid_content(text):
+                            return False, 'invalid batch text'
+                        op['content'] = str(text) if op.get('preserve_text') else _normalize_content(text)
+                    elif kind in ('wechat_file', 'wechat_voice'):
+                        path = op.pop('file_path', '')
+                        if not path or not os.path.isfile(path):
+                            return False, 'batch media file does not exist'
+                        op['voice' if kind == 'wechat_voice' else 'file'] = path
+                    else:
+                        return False, 'unsupported batch operation'
+                    op['target'] = target
+                    payloads.append(op)
+                import uuid
+                payload = {'target': target, 'operations': payloads,
+                           'request_id': request_id or str(uuid.uuid4())}
+                if group_id:
+                    payload['group_id'] = group_id
+                if account_id:
+                    payload['account_id'] = account_id
+                if recipient_id:
+                    payload['recipient_id'] = recipient_id
+                response = requests.post('http://localhost:9999/wxSend/batch', json=payload, timeout=180)
+                data = response.json()
+                for operation, outcome in zip(operations, data.get('results', [])):
+                    if outcome.get('ok'):
+                        _notify_send_listeners(target, operation['mode'], content=operation.get('content'),
+                                               file_path=operation.get('file_path'))
+                return (True, None) if response.ok and data.get('ok') else (False, data.get('error') or 'batch failed')
 
             # =========================
             # 📁 微信文件

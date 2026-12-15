@@ -274,6 +274,7 @@ class RuntimeCoreCapabilityMixin:
         """插入图文上下文；replyable=True 时要求 message_id、user_info，并登记为可回复的用户消息。"""
 
         del capability
+        from src.chat.heart_flow.heartflow_manager import HeartflowPolicyDeniedError
 
         stream_id = str(args.get("stream_id") or args.get("chat_id") or "").strip()
         if not stream_id:
@@ -350,6 +351,8 @@ class RuntimeCoreCapabilityMixin:
                 "source_kind": source_kind,
                 "replyable": replyable,
             }
+        except HeartflowPolicyDeniedError as exc:
+            return {"success": False, "error": str(exc), "error_code": "adapter_policy_denied"}
         except Exception as exc:
             logger.error(f"[cap.maisaka.context.append] 执行失败: {exc}", exc_info=True)
             return {"success": False, "error": str(exc)}

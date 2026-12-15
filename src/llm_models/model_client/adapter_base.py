@@ -160,6 +160,7 @@ class AdapterClient(BaseClient, ABC, Generic[RawStreamT, RawResponseT]):
                 request.trace_context.rate_limit_wait_seconds += waited
             try:
                 response, usage_record = await self._execute_embedding_request(request)
+                limiter.succeeded(generation)
                 break
             except RespNotOkException as exc:
                 if exc.status_code == 429:

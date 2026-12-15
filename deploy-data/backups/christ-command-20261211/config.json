@@ -1,0 +1,207 @@
+{
+  "token": "e4fc8782b5f36f2596d23452be3890df",
+  "target_group": [
+    "GDUT SIE Minecraft Public Server",
+    "26T&M动漫社招新咨询群",
+    "26果园T&M动漫社",
+    "47799335844@chatroom",
+    "qq:3294652115:napcat-local:group:1020993873"
+  ],
+  "group_features": {
+    "GDUT SIE Minecraft Public Server": {
+      "plugins_enabled": true,
+      "auto_plugins_enabled": true,
+      "llm_enabled": true
+    },
+    "default": {
+      "plugins_enabled": false,
+      "auto_plugins_enabled": false,
+      "llm_enabled": false
+    },
+    "26T&M动漫社招新咨询群": {
+      "plugins_enabled": true,
+      "auto_plugins_enabled": true,
+      "llm_enabled": true,
+      "plugin_allowlist": [
+        "bv",
+        "patpat",
+        "picture",
+        "repeat_echo",
+        "acgpic",
+        "anima",
+        "ba",
+        "echo",
+        "jane",
+        "otto",
+        "ping",
+        "sign",
+        "points",
+        "song"
+      ]
+    },
+    "26果园T&M动漫社": {
+      "plugins_enabled": false,
+      "auto_plugins_enabled": true,
+      "llm_enabled": false,
+      "plugin_allowlist": [
+        "sleep"
+      ]
+    },
+    "47799335844@chatroom": {
+      "plugins_enabled": false,
+      "auto_plugins_enabled": true,
+      "llm_enabled": false,
+      "plugin_allowlist": [
+        "sleep"
+      ]
+    }
+  },
+  "prefix": [
+    "@服务器状态@我"
+  ],
+  "prefix_mode": "mixed",
+  "worker_num": 4,
+  "weflow": {
+    "_说明": "WeFlow 微信解密/注入相关配置，必填",
+    "dbPath": "C:\\Users\\Administrator\\xwechat_files",
+    "decryptKey": "47887a76064a4e4c9ecb4487eb6025ba89a4ac64c44b4a7dbcdf97c2f91a6ab3",
+    "myWxid": "wxid_ona3ig35bti422_6e67",
+    "imageXorKey": 53,
+    "imageAesKey": "",
+    "wxidConfigs": {
+      "wxid_ona3ig35bti422_6e67": {
+        "decryptKey": "47887a76064a4e4c9ecb4487eb6025ba89a4ac64c44b4a7dbcdf97c2f91a6ab3",
+        "updatedAt": 1782753855010,
+        "imageXorKey": 53,
+        "imageAesKey": "0964369e3bbf948c"
+      }
+    },
+    "apiPort": 5031,
+    "apiHost": "127.0.0.1",
+    "resourcesPath": "./weflow-core/resources",
+    "messagePushEnabled": true,
+    "apiToken": "e4fc8782b5f36f2596d23452be3890df",
+    "messagePushFilterMode": "all",
+    "messagePushFilterList": []
+  },
+  "time_slots": [
+    {
+      "start": "08:00",
+      "end": "03:00"
+    }
+  ],
+  "rate_limit": {
+    "messages_per_minute": 10,
+    "global_messages_per_minute": 20,
+    "llm_messages_per_minute": 10,
+    "global_llm_messages_per_minute": 20,
+    "prefix_llm_messages_per_minute": 10,
+    "global_prefix_llm_messages_per_minute": 20,
+    "plugin_messages_per_minute": 10,
+    "global_plugin_messages_per_minute": 20,
+    "auto_blacklist_enabled": false,
+    "auto_blacklist_threshold": 5
+  },
+  "send_delay": {
+    "enabled": false,
+    "min_seconds": 0,
+    "max_seconds": 0
+  },
+  "llm": {
+    "enabled": true,
+    "intercept_auto_plugins": [
+      "picture"
+    ],
+    "auto_reply": {
+      "enabled": true,
+      "allowed_groups": []
+    },
+    "prefix_bypass_wxids": [],
+    "admin_wxids": [
+      "wxid_0x1whr7w1tmv22"
+    ],
+    "group_profiles": {
+      "GDUT SIE Minecraft Public Server": {
+        "auto_reply": {
+          "enabled": true,
+          "allowed_groups": []
+        }
+      },
+      "26T&M动漫社招新咨询群": {
+        "auto_reply": {
+          "enabled": false
+        }
+      }
+    },
+    "direct_request_wait_seconds": 120,
+    "direct_max_concurrent_requests": 1,
+    "max_concurrent_requests": 1,
+    "direct_queue_size": 64,
+    "model_config_source": "maibot"
+  },
+  "mc": {
+    "host": "game.sie.gdutmc.com",
+    "fake_name": "Anonymous Player"
+  },
+  "rcon": {
+    "host": "play.simpfun.cn",
+    "port": 11865,
+    "password": "mQ7@vL9#xR2!pZ6$Nw4^Kd8&Hs5*Tc1"
+  },
+  "rcon_tools": {
+    "enabled": true,
+    "allowed_groups": [
+      "GDUT SIE Minecraft Public Server"
+    ],
+    "allowed_users": [],
+    "max_calls_per_request": 2,
+    "timeout_seconds": 8
+  },
+  "tournament": {
+    "_说明": "Minecraft 锦标赛系统配置",
+    "enabled": true,
+    "min_matches_for_ranking": 5,
+    "leaderboard_top": 10,
+    "rcon_timeout": 10,
+    "usercache_path": "D:\\Downloads\\usercache.json",
+    "games": {
+      "Lucky Pillar": {
+        "storage": "luckypillar:games",
+        "enabled": true
+      },
+      "Miner Chaos": {
+        "storage": "miner_chaos:games",
+        "enabled": true
+      }
+    }
+  },
+  "voice_sender": {
+    "playback_device_name": "CABLE Input",
+    "capture_device_name": "CABLE Output"
+  },
+  "onboardingDone": true,
+  "auto_restore_idle": true,
+  "current_wx_account": "ぱくぱく楽しい",
+  "bilibili": {
+    "enabled": true,
+    "max_size_mb": 60,
+    "max_duration_seconds": 1800,
+    "prefer_quality": 80,
+    "fallback_quality": 32,
+    "timeout_seconds": 30,
+    "queue_limit": 5
+  },
+  "current_wechat": "ぱくぱく楽しい",
+  "comfy": {
+    "output_dir": "H:\\Anima\\ComfyUI\\output",
+    "url": "http://OLDICECUBE_LAPT:8188"
+  },
+  "anima": {
+    "generation_timeout": 180,
+    "gi2_api_base": "https://api.uni-token.com/v1",
+    "gi2_api_key": "sk-6137bbc4826581441444720d563938f3b0fa8b7da6a7d18f0e0307c30585b436",
+    "gi2_model": "gpt-image-2.6",
+    "gi2_size": "1024x1024",
+    "gi2_timeout": 300
+  }
+}

@@ -142,7 +142,7 @@ class VirtualMicInjector:
         - start（秒，支持小数）：从音频第 start 秒开始注入；默认 0。起始偏移超出
           音频长度时抛 ValueError。
         - duration=None（默认）：按住时长 = 裁剪后剩余音频的实际长度；超过
-          MAX_VOICE_DURATION 秒直接截断，不足不补静音（注入完即松开 Shift）。
+          MAX_VOICE_DURATION 秒直接截断，不足不补静音（注入完即松开录音键）。
         - duration 显式给定：按指定时长裁剪；文件比目标时长短时尾部补静音（旧语义）。
         """
         try:
@@ -184,6 +184,38 @@ class VirtualMicInjector:
             data = data.mean(axis=1, keepdims=True).astype(np.float32)
         return data
 
+    def prepare(self, audio_path, duration=None, start=None):
+        """Decode and validate before temporarily taking the foreground."""
+        if not self.is_available():
+            raise RuntimeError('Virtual microphone playback device unavailable')
+        data, sample_rate = self._load_audio(audio_path)
+        data, actual_seconds = self._fit_duration(data, sample_rate, duration, start)
+        data = self._match_output_channels(data, self._playback_index)
+        return data, sample_rate, actual_seconds
+
+    def play_prepared(self, prepared, cancel_event=None):
+        """Play prepared audio, stopping promptly if foreground recording is interrupted."""
+        data, sample_rate, actual_seconds = prepared
+        with _AUDIO_LOCK:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError('Voice recording interrupted before playback')
+            logger.info('开始注入音频: device=%s, duration=%.2fs',
+                        self.playback_keyword, actual_seconds)
+            sd.play(data, samplerate=sample_rate, device=self._playback_index)
+            try:
+                if cancel_event is not None:
+                    stream = sd.get_stream()
+                    while stream.active:
+                        if cancel_event.wait(.02):
+                            raise RuntimeError('Voice recording interrupted by foreground change')
+                sd.wait()
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError('Voice recording interrupted by foreground change')
+            finally:
+                sd.stop()
+        logger.info('音频注入完成: %.2fs', actual_seconds)
+        return actual_seconds
+
     def play(self, audio_path, duration=None, start=None):
         """将音频注入虚拟麦克风输入端。
 
@@ -196,26 +228,7 @@ class VirtualMicInjector:
         Returns:
             float: 实际注入时长（秒）
         """
-        if not self.is_available():
-            raise RuntimeError(
-                "未找到虚拟麦克风播放设备（关键字: %r）。请安装 VB-CABLE "
-                "（https://vb-audio.com/Cable/），或在微信设置中把麦克风设为 "
-                "'CABLE Output'，并用 WECHAT_VOICE_PLAYBACK_DEVICE 覆盖设备名。" % self.playback_keyword
-            )
-        data, sample_rate = self._load_audio(audio_path)
-        data, actual_seconds = self._fit_duration(data, sample_rate, duration, start)
-        data = self._match_output_channels(data, self._playback_index)
-
-        with _AUDIO_LOCK:
-            logger.info(
-                "开始注入音频: file=%s, frames=%d, sr=%d, channels=%d, device=%d(%s), duration=%.2fs",
-                audio_path, len(data), sample_rate, data.shape[1],
-                self._playback_index, self.playback_keyword, actual_seconds,
-            )
-            sd.play(data, samplerate=sample_rate, device=self._playback_index)
-            sd.wait()
-        logger.info("音频注入完成: %.2fs", actual_seconds)
-        return actual_seconds
+        return self.play_prepared(self.prepare(audio_path, duration, start))
 
     def inject_and_capture(self, audio_path, duration=None, start=None):
         """播放到注入端并同时从采集端录音，验证虚拟麦克风回路。

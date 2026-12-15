@@ -113,6 +113,14 @@ def _merge_records(conn, alias, canonical):
                  'ON CONFLICT(wxid) DO UPDATE SET points=points+excluded.points, '
                  'last_sign_at=max(coalesce(last_sign_at,\'\'),coalesce(excluded.last_sign_at,\'\'))', (canonical, alias))
     conn.execute('DELETE FROM user_points WHERE wxid=?', (alias,))
+    conn.execute('INSERT INTO shell_command_usage(wxid,command,successful_uses,first_used_at,last_used_at) '
+                 'SELECT ?,command,successful_uses,first_used_at,last_used_at FROM shell_command_usage WHERE wxid=? '
+                 'ON CONFLICT(wxid,command) DO UPDATE SET '
+                 'successful_uses=shell_command_usage.successful_uses+excluded.successful_uses, '
+                 'first_used_at=min(coalesce(shell_command_usage.first_used_at,\'\'),coalesce(excluded.first_used_at,\'\')), '
+                 'last_used_at=max(coalesce(shell_command_usage.last_used_at,\'\'),coalesce(excluded.last_used_at,\'\'))',
+                 (canonical, alias))
+    conn.execute('DELETE FROM shell_command_usage WHERE wxid=?', (alias,))
     for table in ('sleep_records', 'daily_lottery_bets'):
         columns = {r[1] for r in conn.execute(f'PRAGMA table_info({table})')}
         if 'origin_uid' not in columns:

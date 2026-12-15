@@ -3,10 +3,11 @@ from dataclasses import dataclass, field
 
 MODES = {"文生图":"txt2img", "txt2img":"txt2img", "图生图":"img2img", "img2img":"img2img", "局部修正":"inpaint", "局部重绘":"inpaint", "inpaint":"inpaint", "色彩参考":"color", "color":"color", "控制重绘":"control_inpaint", "control-inpaint":"control_inpaint", "画师混合":"artist_mix", "artist-mix":"artist_mix", "放大":"resize", "resize":"resize", "超分":"upscale", "upscale":"upscale", "gi2":"gi2", "gptimage":"gi2", "gpt-image":"gi2", "gi2img":"gi2_img2img", "图生图gi2":"gi2_img2img", "gi2图生图":"gi2_img2img"}
 DISABLED_MODES = frozenset({"inpaint", "color", "control_inpaint"})
-ACTIVE_MODES = frozenset(MODES.values()) - DISABLED_MODES
-IMAGE_MODES = {"img2img", "resize", "upscale", "gi2_img2img"}
+CHRIST_MODE = "christ_img2img"
+ACTIVE_MODES = (frozenset(MODES.values()) - DISABLED_MODES) | {CHRIST_MODE}
+IMAGE_MODES = {"img2img", "resize", "upscale", "gi2_img2img", CHRIST_MODE}
 # 走远端 GPT Image 网关的模式：不需要 ComfyUI，图生图版本会等参考图。
-GPT_IMAGE_MODES = {"gi2", "gi2_img2img"}
+GPT_IMAGE_MODES = {"gi2", "gi2_img2img", CHRIST_MODE}
 MASK_MODES = {"inpaint", "control_inpaint"}
 HELP = """/anima 提示词
 回车后仅填写功能选择器：文生图 | 图生图 | 画师混合 | 放大 | 超分 | gi2

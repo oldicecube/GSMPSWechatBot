@@ -19,6 +19,10 @@ class _VectorCleanupRollbackError(RuntimeError):
     """向量清理 checkpoint 无法恢复，后续同池任务必须停止。"""
 
 
+class _VectorCleanupUnavailable(RuntimeError):
+    """Dependency unavailable: retain the outbox job until vector recovery."""
+
+
 class MemoryDeleteAdminService(KernelServiceBase):
     async def memory_delete_admin(self, *, action: str, **kwargs) -> Dict[str, Any]:
         await self.initialize()
@@ -130,7 +134,7 @@ class MemoryDeleteAdminService(KernelServiceBase):
         else:
             raise ValueError(f"未知向量资源类型: {resource_type}")
         if target_store is None:
-            raise RuntimeError(f"{resource_type} 向量存储未初始化")
+            raise _VectorCleanupUnavailable(f"{resource_type} 向量存储未初始化")
         return target_store
 
     async def process_pending_storage_cleanup_jobs(
@@ -163,19 +167,25 @@ class MemoryDeleteAdminService(KernelServiceBase):
         completed = 0
         cancelled = 0
         failed = 0
+        deferred = 0
         deleted_vectors = 0
         pending_vector_batches: Dict[int, Dict[str, Any]] = {}
 
         def fail_job(job: Dict[str, Any], exc: Exception) -> None:
-            nonlocal failed
+            nonlocal failed, deferred
+            unavailable = isinstance(exc, _VectorCleanupUnavailable)
             retry_count = max(1, int(job.get("attempt_count", 1) or 1))
-            retry_delay = min(300.0, float(2 ** min(retry_count - 1, 8)))
+            retry_delay = 300.0 if unavailable else min(300.0, float(2 ** min(retry_count - 1, 8)))
             self.metadata_store.fail_storage_cleanup_job(
                 job_id=int(job["job_id"]),
                 worker_token=worker_token,
                 error=str(exc),
                 retry_delay_seconds=retry_delay,
             )
+            if unavailable:
+                deferred += 1
+                logger.debug(f"storage cleanup 等待向量恢复: job_id={job.get('job_id')}, retry_in=300s")
+                return
             failed += 1
             logger.warning(
                 f"storage cleanup job 失败: job_id={job.get('job_id')}, "
@@ -451,6 +461,7 @@ class MemoryDeleteAdminService(KernelServiceBase):
             "completed": completed,
             "cancelled": cancelled,
             "failed": failed,
+            "deferred": deferred,
             "deleted_vectors": deleted_vectors,
             "operations": operation_summaries,
         }

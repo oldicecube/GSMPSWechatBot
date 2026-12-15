@@ -1,10 +1,12 @@
 import os
 import importlib
+import json
 import threading
 import queue
 import copy
 from contextlib import nullcontext
 import sys
+from pathlib import Path
 
 from core.auto_registry import register_raw_message_target
 from core.sender import preview_delay_seconds, register_send_listener, send
@@ -29,6 +31,9 @@ class Dispatcher:
 
         self.inited = False
         self.reload_lock = threading.Lock()
+        self._group_config_lock = threading.Lock()
+        self._group_config_path = os.path.join(BASE_DIR, "config.json")
+        self._group_config_mtime_ns = None
 
         self.debug = True
         self.config = {}
@@ -54,8 +59,37 @@ class Dispatcher:
     # =========================================================
     # per-group feature switches
     # =========================================================
+    def _refresh_group_features(self):
+        """Refresh only route switches when config.json changes on disk."""
+        try:
+            stat = os.stat(self._group_config_path)
+        except OSError:
+            return
+        if stat.st_mtime_ns == self._group_config_mtime_ns:
+            return
+        with self._group_config_lock:
+            try:
+                stat = os.stat(self._group_config_path)
+            except OSError:
+                return
+            if stat.st_mtime_ns == self._group_config_mtime_ns:
+                return
+            try:
+                raw = json.loads(Path(self._group_config_path).read_text(encoding="utf-8"))
+                features = raw.get("group_features") if isinstance(raw, dict) else None
+                if not isinstance(features, dict):
+                    raise ValueError("group_features is missing or invalid")
+                self.config = dict(self.config or {})
+                self.config["group_features"] = features
+                print("[PLUGIN CONFIG LIVE RELOAD] group_features", flush=True)
+            except (OSError, ValueError, TypeError) as exc:
+                print(f"[PLUGIN CONFIG LIVE RELOAD ERROR] {type(exc).__name__}", flush=True)
+            finally:
+                self._group_config_mtime_ns = stat.st_mtime_ns
+
     def _group_feature_settings(self, group_id):
         """Return per-group switches while keeping router payloads unchanged."""
+        self._refresh_group_features()
         group_key = str(group_id or "").strip()
         all_settings = self.config.get("group_features") or {}
         if not isinstance(all_settings, dict):
@@ -78,6 +112,7 @@ class Dispatcher:
 
     def _group_plugin_allowlist(self, group_id):
         """Return a normalized group-local module allowlist, or None for all."""
+        self._refresh_group_features()
         group_key = str(group_id or "").strip()
         settings = self.config.get("group_features") or {}
         raw = settings.get(group_key) if isinstance(settings, dict) else None
@@ -118,6 +153,7 @@ class Dispatcher:
         return self._group_feature_enabled(self._context_group_key(context), feature)
 
     def _context_group_key(self, context):
+        self._refresh_group_features()
         context = context or {}
         features = self.config.get('group_features') or {}
         stable_id = str(context.get('group_id') or context.get('sessionId') or '')
@@ -134,6 +170,10 @@ class Dispatcher:
         from core.shell_plugin_config import apply_overrides
         config = apply_overrides(config)
         self.config = config or {}
+        try:
+            self._group_config_mtime_ns = os.stat(self._group_config_path).st_mtime_ns
+        except OSError:
+            pass
         # Plugins are initialized globally once; optional group allowlists are
         # enforced only while dispatching or broadcasting to each destination.
         configured_prefix_mode = str(
@@ -329,6 +369,11 @@ class Dispatcher:
         platform = str(context.get('platform') or context.get('source_platform') or 'wechat')
         if platform not in {'wechat', 'qq'}:
             raise ValueError('Unsupported shell plugin platform')
+        # PrintServer owns authorization and persistence of the paper refill
+        # command. Do not generate an unknown-command or AI reply in parallel.
+        if platform == 'wechat' and str(context.get('content') or '').strip().lower() == '/reset':
+            if any(str(context.get(key) or '') in {'43980018580@chatroom', '奶龙之家'} for key in ('sessionId', 'group', 'group_id')):
+                return None
         plugins_only = platform == 'qq' or bool(context.get('_shell_plugins_only'))
         from utils.response_window import response_allowed
 
