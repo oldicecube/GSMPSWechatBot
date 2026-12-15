@@ -7,6 +7,13 @@ import threading
 import subprocess
 import time
 
+# Refuse a legacy launch while the independent Claw runtime owns this repository.
+if __name__ == '__main__':
+    from pathlib import Path as _RuntimePath
+    from src.claw.runtime_support import old_runtime_processes as _runtime_conflicts
+    if _runtime_conflicts(_RuntimePath(__file__).resolve().parent):
+        raise SystemExit('Another bot runtime is active. Stop it before starting main.py.')
+
 # [HOT-RELOAD DISABLED] from core.project_reloader import start as start_project_reloader
 # 鐑噸杞藉凡鎸夌敤鎴疯姹傛殏鏃剁鐢紙2026-09-08锛夛紱濡傞渶鎭㈠锛屽彇娑堜笂闈?import 涓庝笅鏂硅皟鐢ㄥ鐨勬敞閲婂嵆鍙?
 from core.sender import configure as configure_sender

@@ -1,0 +1,79 @@
+version = 2
+local_config = "config.json"
+state_db = "data/claw_state.db"
+self_file = "config/SELF.md"
+
+[models]
+source = "config/model_config.toml"
+decision = "wechat_nvidia_nemotron_3_5_super_vl_free"
+renderer = "wechat_nvidia_nemotron_3_5_super_vl_free"
+embedding = "free_nemotron_text_embed_1024"
+timeout_seconds = 45
+
+[l1]
+wechat_enabled = true
+qq_enabled = true
+inherit_allowlist = true
+self_ids = []
+wechat_targets = []
+qq_groups = []
+weflow_base = "http://127.0.0.1:5031"
+napcat_ws = "ws://127.0.0.1:13011"
+napcat_http = "http://127.0.0.1:13010"
+send_host = "127.0.0.1"
+send_port = 9999
+max_event_age_seconds = 180
+
+[memory]
+backend_dir = "data/a-memorix/claw-v2"
+legacy_metadata = "data/a-memorix/metadata/metadata.db"
+embedding_dimension = 1024
+send_dimensions = true
+allow_metadata_only = false
+
+[planning]
+horizon_minutes = 45
+decision_energy_cost = 0.005
+task_energy_cost = 0.04
+rest_energy_recovery = 0.15
+max_active_obsessions = 3
+wake_ttl_seconds = 120
+idle_seconds = 1200
+graze_interval_seconds = 1800
+minimum_social_gap_seconds = 180
+max_proactive_per_day = 3
+leisure_start_hour = 12
+leisure_minutes = 40
+quiet_start_hour = 0
+quiet_end_hour = 8
+
+[grazer]
+random_quota = 0.2
+batch_size = 10
+hot_platforms = ["zhihu", "bili", "it_news"]
+hot_api_urls = ["https://60s.viki.moe", "https://60s.7se.cn"]
+rss_urls = ["https://www.sciencedaily.com/rss/top/science.xml", "https://www.solidot.org/index.rss"]
+video_urls = []
+block_keywords = []
+
+[computer]
+workspace = 'C:\MaiWorkspace'
+chrome_executable = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+cdp_port = 19222
+headless = true
+snapshot_seconds = 60
+
+[codex]
+command = "node"
+args = ["C:/MaiWorkspace/tools/claw-acp/node_modules/@agentclientprotocol/codex-acp/dist/index.js"]
+package = "@agentclientprotocol/codex-acp@2.16.0"
+
+[dreaming]
+hour = 3
+enthusiasm_half_life_hours = 48
+abandon_threshold = 0.15
+personality_drift_threshold = 0.25
+
+[style]
+expressions_source = "data/MaiBot.db"
+max_optional_expressions = 2
