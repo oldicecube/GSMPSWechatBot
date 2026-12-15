@@ -598,7 +598,7 @@ class IdleProactiveChatPlugin(MaiBotPlugin):
                     chat.stream_id,
                     intent,
                     reason="聊天流长时间没有新入站消息",
-                    priority="high",
+                    priority="low",
                     metadata=metadata,
                 )
         except Exception as exc:

@@ -474,7 +474,8 @@ def _build_processed_plain_text(message: SessionMessage) -> str:
             continue
 
         if isinstance(component, ReplyComponent):
-            processed_parts.append(component.target_message_content or "[回复消息]")
+            # Quote ownership is preserved on ReplyComponent, never flattened into body.
+            pass
             continue
 
         if isinstance(component, DictComponent):

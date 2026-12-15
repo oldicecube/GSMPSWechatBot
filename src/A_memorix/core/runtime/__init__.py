@@ -1,26 +1,18 @@
-"""A_Memorix 的 SDK 运行时导出。"""
+"""Lazy A_memorix exports keep storage-only clients independent of legacy runtimes."""
+from importlib import import_module
 
-from __future__ import annotations
-
-from typing import Any
-
-from .search_runtime_initializer import SearchRuntimeBundle, SearchRuntimeInitializer, build_search_runtime
-
-__all__ = [
-    "SearchRuntimeBundle",
-    "SearchRuntimeInitializer",
-    "build_search_runtime",
-    "KernelSearchRequest",
-    "SDKMemoryKernel",
-]
+_EXPORTS = {'SearchRuntimeBundle': ('.search_runtime_initializer', 'SearchRuntimeBundle'),
+ 'SearchRuntimeInitializer': ('.search_runtime_initializer', 'SearchRuntimeInitializer'),
+ 'build_search_runtime': ('.search_runtime_initializer', 'build_search_runtime'),
+ 'KernelSearchRequest': ('.sdk_memory_kernel', 'KernelSearchRequest'),
+ 'SDKMemoryKernel': ('.sdk_memory_kernel', 'SDKMemoryKernel')}
+__all__ = list(_EXPORTS)
 
 
-def __getattr__(name: str) -> Any:
-    if name in {"KernelSearchRequest", "SDKMemoryKernel"}:
-        from .sdk_memory_kernel import KernelSearchRequest, SDKMemoryKernel
-
-        return {
-            "KernelSearchRequest": KernelSearchRequest,
-            "SDKMemoryKernel": SDKMemoryKernel,
-        }[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+def __getattr__(name):
+    if name not in _EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module, attribute = _EXPORTS[name]
+    value = getattr(import_module(module, __name__), attribute)
+    globals()[name] = value
+    return value

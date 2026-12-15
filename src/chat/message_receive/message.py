@@ -167,7 +167,9 @@ class SessionMessage(MaiMessage):
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
         processed_texts: List[str] = []
-        for result in results:
+        for component, result in zip(self.raw_message.components, results):
+            if isinstance(component, ReplyComponent):
+                continue
             if isinstance(result, BaseException):
                 logger.error(f"处理消息组件时发生错误: {result}")
             else:
@@ -541,7 +543,9 @@ class SessionMessage(MaiMessage):
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)  # 并行处理多个组件
         processed_texts: List[str] = []
-        for result in results:
+        for component, result in zip(self.raw_message.components, results):
+            if isinstance(component, ReplyComponent):
+                continue
             if isinstance(result, BaseException):
                 logger.error(f"处理消息组件时发生错误: {result}")
             else:

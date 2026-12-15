@@ -116,10 +116,9 @@ class Worker:
                 except Exception:
                     routing = {}
                 sender_wxid = item.get("wxid") or msg.get("wxid")
-                is_bot_echo = bool(
-                    msg.get("is_bot")
-                    or raw_flags.get("is_bot")
-                    or (sender_wxid and self._is_bot_wxid(sender_wxid))
+                from utils.message_identity import is_bot_echo as classify_bot_echo
+                is_bot_echo = classify_bot_echo(msg, sender_wxid) or bool(
+                    sender_wxid and self._is_bot_wxid(sender_wxid)
                 )
                 try:
                     normalized_local_type = int(msg.get("localType") or msg.get("local_type") or 0)
@@ -348,7 +347,9 @@ class Worker:
             return
 
         sender_wxid = info.get("wxid") or msg.get("wxid")
-        is_bot_echo = bool(info.get("is_bot") or self._is_bot_wxid(sender_wxid))
+        from utils.message_identity import is_bot_echo as classify_bot_echo
+        is_bot_echo = bool(info.get("is_bot") or classify_bot_echo(msg, sender_wxid)
+                           or self._is_bot_wxid(sender_wxid))
         if is_bot_echo:
             info["source_kind"] = "bot_echo_external"
             info["source_origin"] = "wechat_echo"
