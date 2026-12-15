@@ -1,0 +1,30 @@
+{
+  "provenance": "依据2026-12-16取证报告重建最小结构夹具，正文摘录保真，账号与群标识脱敏，不冒充完整原始WeFlow报文",
+  "quotes": [
+    {
+      "id": "39806",
+      "self_text": "试试看看",
+      "quote_text": "大伙们，感兴趣的话可以试试"
+    },
+    {
+      "id": "39751",
+      "self_text": "司凤版又来了？我也要入吗",
+      "quote_text": "[群友视频元数据已脱敏]"
+    }
+  ],
+  "share_ids": [
+    "39478",
+    "39479",
+    "39480",
+    "39481"
+  ],
+  "invalid_report_ids": [
+    "c99a0b63-REDACTED"
+  ],
+  "expression": {
+    "id": 368,
+    "situation": "群聊重复短回应：我也要入吗",
+    "style": "legacy",
+    "checked": 0
+  }
+}
