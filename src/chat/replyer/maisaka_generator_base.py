@@ -107,7 +107,7 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         try:
             bot_name = global_config.bot.nickname
             alias_names = global_config.bot.alias_names
-            bot_aliases = f"；平台别名 {','.join(alias_names)} 均指同一个机器人身份" if alias_names else ""
+            bot_aliases = f"，也有人叫你{','.join(alias_names)}" if alias_names else ""
 
             prompt_personality = global_config.personality.personality.strip()
             if not prompt_personality:
@@ -157,12 +157,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         # 不能依赖昵称/群名片等可控文本，避免误判和提示注入。
         if message.source_kind != "guided_reply":
             return ""
-        from src.common.bot_interaction_policy import message_bot_rule
-        from src.maisaka.context.planner_messages import is_current_account
-        original = message.original_message
-        if message_bot_rule(original) is not None or not is_current_account(
-                original.platform, getattr(original, 'account_id', ''), original.message_info.user_info.user_id):
-            return ''
 
         plain_text = message.processed_plain_text.strip()
         _, body = parse_speaker_content(plain_text)
@@ -183,13 +177,7 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         if not target_content:
             target_content = "[无可见文本内容]"
 
-        if reply_message.message_info.additional_config.get('proactive_target') is True:
-            return (f'当前主动发言入口 msg_id={target_message_id}，不是群友消息，也不是你已发送过的发言。'
-                    '按Planner本轮决定分享已确认的发现，不要回答旧问题或把任务描述当作已完成的经历。')
-
-        from src.maisaka.context.planner_messages import is_current_account
-        if is_bot_self(reply_message.platform, user_info.user_id) or is_current_account(
-                reply_message.platform, getattr(reply_message, 'account_id', ''), user_info.user_id):
+        if is_bot_self(reply_message.platform, user_info.user_id):
             return "\n".join(
                 [
                     f"你想要补充说明你自己（{bot_name}） 发送的 msg_id为 {target_message_id} 的消息，"
@@ -217,7 +205,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
 
         target_lines = [
             f"你想要回复的消息是 {sender_name} 发送的 msg_id为 {target_message_id} 的消息，你这次要回复的就是这条目标消息，不要把其他历史消息当成当前回复对象。",
-            f'- 身份键：{reply_message.platform}:{user_info.user_id}；昵称必须完整精确匹配，不能按相似昵称认人。',
         ]
         if quote_ids:
             target_lines.append(f"- quote={','.join(to_display_message_id(quote_id) for quote_id in quote_ids)}")
@@ -549,6 +536,7 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         expression_habits: str = "",
         stream_id: Optional[str] = None,
     ) -> str:
+        del reply_message
         del reply_reason
         del expression_habits
         session_id = self._resolve_session_id(stream_id)
@@ -567,9 +555,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
 
         if attention_drift := build_attention_drift_prompt_block():
             system_prompt += f"\n\n{attention_drift}"
-        from src.common.bot_interaction_policy import build_bot_interaction_prompt
-        if reply_message is not None and (bot_interaction := build_bot_interaction_prompt([reply_message])):
-            system_prompt += f"\n\n{bot_interaction}"
         return system_prompt
 
     def _build_reply_instruction(self) -> str:
@@ -579,33 +564,13 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         )
 
     @staticmethod
-    def _build_reply_reference_message(
-        reply_reason: str,
-        reply_reference: str,
-        planner_context: Optional[Dict[str, Any]] = None,
-    ) -> str:
+    def _build_reply_reference_message(reply_reason: str, reply_reference: str) -> str:
         """有 reply reference 时只使用参考，否则使用 Planner 正文。"""
 
         normalized_reference = reply_reference.strip()
-        base = normalized_reference or reply_reason.strip()
-        if not isinstance(planner_context, dict) or not planner_context:
-            return base
-        lines = [base] if base else []
-        lines.append("【Planner 交接信息：仅供本次 replyer 使用】")
-        platform = str(planner_context.get("platform") or "").strip()
-        if platform:
-            lines.append(f"当前来源平台：{platform}")
-        tools = planner_context.get("available_tools")
-        if isinstance(tools, list) and tools:
-            lines.append("本轮实际可调用工具：" + ", ".join(str(item) for item in tools[:80]))
-        deferred = planner_context.get("deferred_tools")
-        if isinstance(deferred, list) and deferred:
-            lines.append("可通过 Planner tool_search 发现的工具：" + ", ".join(str(item) for item in deferred[:80]))
-        capabilities = planner_context.get("capabilities")
-        if isinstance(capabilities, list) and capabilities:
-            lines.append("当前平台能力提示：" + "；".join(str(item) for item in capabilities[:20]))
-        lines.append("这些是 Planner 已确认的事实和工具状态；不要把它们误写成用户发言，也不要声称没有这些能力。")
-        return "\n".join(lines)
+        if normalized_reference:
+            return normalized_reference
+        return reply_reason.strip()
 
     def _build_final_user_message(
         self,
@@ -717,11 +682,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         think_level: int = 1,
     ) -> List[ContextItem]:
         # 复古模式将人设与注意事项放在首条 system 消息，其余模板作为一条 user 消息发送
-        if global_config.response_splitter.enable:
-            from src.maisaka.context.reply_segments import message_layout_instruction
-            layout = message_layout_instruction(global_config.response_splitter.max_split_num)
-            if layout:
-                reply_requirements = '\n\n'.join(part for part in (reply_requirements, layout) if part)
         if self._uses_retro_prompt():
             return self._build_retro_request_messages(
                 chat_history=chat_history,
@@ -757,7 +717,6 @@ class BaseMaisakaReplyGenerator(RetroReplyPromptMixin):
         reply_reference_message = self._build_reply_reference_message(
             reply_reason,
             str((reply_tool_args or {}).get("reply_reference") or ""),
-            planner_context=(reply_tool_args or {}).get("_planner_context"),
         )
         requested_reply_style_message = self._build_requested_reply_style_message(
             str((reply_tool_args or {}).get("reply_style") or "")
