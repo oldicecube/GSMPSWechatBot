@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 
-from .normalize import normalize_napcat, normalize_weflow
+from .normalize import normalize_napcat, normalize_weflow, protocol_bool
 from ..contracts import Attachment, ChatMessage, json_text, stable_id
 
 logger = logging.getLogger(__name__)
@@ -21,6 +21,47 @@ def message_from_body(body):
     value = json.loads(body) if isinstance(body, str) else dict(body)
     value['attachments'] = tuple(Attachment(**x) for x in value.get('attachments', []))
     return ChatMessage(**value)
+
+
+def resolve_wechat_route(body, stream_id, targets):
+    """Resolve only an unambiguous current session. No desktop actions."""
+    sessions = body.get('sessions', [])
+    if body.get('success') is not True or not isinstance(sessions, list):
+        raise ValueError('WeFlow session catalog unavailable')
+    if len(sessions) >= 10000 or body.get('count', len(sessions)) >= 10000:
+        raise ValueError('WeFlow session catalog may be truncated')
+    session_id = stream_id.removeprefix('wechat:')
+    matches = [x for x in sessions if x.get('username') == session_id]
+    if len(matches) != 1:
+        raise ValueError('WeChat destination session is missing or ambiguous')
+    target = str(matches[0].get('displayName') or '').strip()
+    if not target or sum(str(x.get('displayName') or '').strip() == target for x in sessions) != 1:
+        raise ValueError('WeChat destination display name is missing or ambiguous')
+    if target not in targets and session_id not in targets:
+        raise ValueError('WeChat destination no longer allowed')
+    return target, session_id
+
+
+def validate_wechat_allowlist(body, targets):
+    """Check active routes. Historical names without a session cannot authorize a send."""
+    if body.get('success') is not True or not isinstance(body.get('sessions'), list):
+        raise ValueError('WeFlow session catalog unavailable')
+    if len(body['sessions']) >= 10000 or body.get('count', len(body['sessions'])) >= 10000:
+        raise ValueError('WeFlow session catalog may be truncated')
+    resolved, inactive = set(), 0
+    for configured in targets:
+        matches = [x for x in body['sessions']
+                   if configured in {x.get('username'), x.get('displayName')}]
+        if not matches:
+            inactive += 1
+            continue
+        if len(matches) != 1:
+            raise ValueError('Configured WeChat destination is ambiguous')
+        _, session_id = resolve_wechat_route(body, 'wechat:' + matches[0]['username'], targets)
+        resolved.add(session_id)
+    if not resolved:
+        raise ValueError('No configured WeChat destination has an active session')
+    return {'destinations': len(resolved), 'inactive_entries': inactive}
 
 
 class L1Adapters:
@@ -57,8 +98,18 @@ class L1Adapters:
 
     async def ingest(self, raw, platform):
         if platform == 'wechat':
-            message = normalize_weflow(raw, self.self_ids)
-            target = str(raw.get('groupName') or raw.get('sessionId') or '')
+            if raw.get('event', 'message.new') != 'message.new':
+                self.store.audit('l1_event_ignored', {'platform': 'wechat', 'event': str(raw.get('event'))[:40]})
+                return
+            if not (raw.get('sessionId') or raw.get('groupId')):
+                self.store.audit('l1_identity_rejected', {'reason': 'missing_session'})
+                return
+            try:
+                message = normalize_weflow(raw, self.self_ids)
+            except (ValueError, TypeError):
+                self.store.audit('l1_identity_rejected', {'reason': 'invalid_payload'})
+                return
+            target = str(raw.get('groupName') or raw.get('sessionId') or raw.get('groupId') or '')
             if target not in self.targets and message.stream_id.removeprefix('wechat:') not in self.targets:
                 return
             try:
@@ -72,6 +123,17 @@ class L1Adapters:
             message = normalize_napcat(raw, self.self_ids, self.quote_lookup)
             target = str(raw['group_id'])
         if not message.sender or not message.stream_id:
+            self.store.audit('l1_identity_rejected', {'reason': 'missing_author', 'platform': platform})
+            return
+        if platform == 'wechat':
+            self.store.audit('l1_identity', {'stream_id': message.stream_id, 'message_id': message.message_id,
+                'is_self': message.is_self_message, 'direction_explicit': protocol_bool(raw.get('isSend')) is not None,
+                'direction': protocol_bool(raw.get('isSend')),
+                'identity_basis': ('weflow_is_send' if protocol_bool(raw.get('isSend')) is True
+                                   else 'configured_id' if message.is_self_message else 'peer_sender'),
+                'has_quote': bool(message.quote_message_id or message.quote_text)})
+        if message.timestamp > time.time() + 60:
+            self.store.audit('l1_identity_rejected', {'reason': 'future_timestamp', 'platform': platform})
             return
         if time.time() - message.timestamp > self.config.section('l1').get('max_event_age_seconds', 180):
             self.store.audit('stale_inbound', {'stream_id': message.stream_id})
@@ -138,6 +200,18 @@ class L1Adapters:
         if settings.get('qq_enabled'):
             self.jobs.append(asyncio.create_task(self._qq(), name='claw.napcat'))
 
+    async def wechat_route(self, stream_id):
+        """Bind a WCDB session ID to a unique current UI search name before sending."""
+        settings = self.config.section('l1')
+        token = self.config.local.get('weflow', {}).get('apiToken') or self.config.local.get('token', '')
+        url = settings['weflow_base'].rstrip('/') + '/api/v1/sessions'
+        async with self.session.get(url, params={'limit': 10000},
+                headers={'Authorization': 'Bearer ' + token},
+                timeout=aiohttp.ClientTimeout(total=10)) as response:
+            response.raise_for_status()
+            body = await response.json()
+        return resolve_wechat_route(body, stream_id, self.targets)
+
     async def send(self, stream_id, text, send_id):
         if self.session is None:
             raise RuntimeError('L1 adapter not started')
@@ -148,8 +222,15 @@ class L1Adapters:
         if route['platform'] == 'wechat':
             settings = self.config.section('l1')
             url = f"http://{settings['send_host']}:{settings['send_port']}/wxSend"
-            payload = {'target': route['target'], 'content': text, 'request_id': send_id,
-                       'preserve_text': True}
+            try:
+                target, recipient = await self.wechat_route(stream_id)
+            except Exception as exc:
+                self.store.audit('l1_route_rejected', {'stream_id': stream_id, 'error_type': type(exc).__name__})
+                raise
+            payload = {'target': target, 'group_id': recipient, 'recipient_id': recipient,
+                       'content': text, 'request_id': send_id, 'preserve_text': True}
+            self.store.audit('l1_route_verified', {'stream_id': stream_id, 'unique_session_name': True,
+                                                  'desktop_target_verified': False})
             async with self.session.post(url, json=payload) as response:
                 response.raise_for_status()
                 result = await response.json()

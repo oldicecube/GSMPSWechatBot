@@ -91,6 +91,7 @@ class Arbiter:
                       'objective': json.loads(x['intent'])['objective'],
                       'executor': json.loads(x['intent'])['executor']} for x in self.store.rows(
                       "SELECT id,status,intent FROM tasks WHERE status IN ('CREATED','DISPATCHED','RUNNING','VERIFYING')")],
+                  'trusted_identity': self.config.trusted_identity(),
                   'recent_chat': history,
                   'boundaries': boundaries, 'verified_tasks': verified}
         response = await self.models.complete('decision', [{'role': 'system', 'content': ARBITER_RULES},

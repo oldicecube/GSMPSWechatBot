@@ -89,6 +89,20 @@ def audit_report(database, days=7):
     failures = sum(event['kind'] in {'outbox_failure', 'decision_error', 'scheduler_error', 'l1_disconnect', 'send_uncertain'} for event, _ in parsed)
     model_failures = sum(event['kind'] == 'llm_request' and not value.get('ok') for event, value in parsed)
     lines += ['', f'运行异常事件 {failures} 条，模型请求失败 {model_failures} 次。零样本时不能据此判断服务健康。']
+    identity_events = [value for event, value in parsed if event['kind'] == 'l1_identity']
+    own_direction = sum(value.get('identity_basis') == 'weflow_is_send' for value in identity_events)
+    own_configured = sum(value.get('identity_basis') == 'configured_id' for value in identity_events)
+    peer_senders = sum(value.get('identity_basis') == 'peer_sender' for value in identity_events)
+    rejected = frequencies.get('l1_identity_rejected', 0)
+    route_rejected = frequencies.get('l1_route_rejected', 0)
+    route_checked = frequencies.get('l1_route_verified', 0)
+    lines += ['', '## 微信身份与路由', '', '|指标|数量|', '|---|---|',
+              f'|WeFlow 出站方向识别自身|{own_direction}|',
+              f'|已配置其他自身账号匹配|{own_configured}|',
+              f'|群友作者|{peer_senders}|', f'|身份或时间戳拒收|{rejected}|',
+              f'|出站会话目录校验通过|{route_checked}|', f'|出站路由拒绝|{route_rejected}|',
+              '', '这些计数记录分类依据，无法自动证明身份分类准确。会话目录唯一性校验不包含微信桌面最终窗口的群 ID 核验。']
+
     lines += ['', '## 任务与兴趣', '', '|终态或当前状态|数量|', '|---|---|']
     counts, domains = {}, {}
     for row in tasks:

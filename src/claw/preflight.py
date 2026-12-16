@@ -15,7 +15,7 @@ from .config import ClawConfig
 from .core.state_store import StateStore
 from .llm import ModelGateway
 from .memory.memory_gateway import MemoryGateway, AMemorixBackend
-from .l1.adapters import L1Adapters
+from .l1.adapters import L1Adapters, validate_wechat_allowlist
 from .runtime_support import old_runtime_processes, port_available
 from .workers.workspace import prepare_workspace
 
@@ -109,7 +109,7 @@ async def preflight(config):
             add('LLM_decision', False, type(exc).__name__)
         try:
             renderer = MaiBotRenderer(models, store, config.path(config.values['self_file']).read_text(encoding='utf-8'),
-                                      config.section('style').get('max_optional_expressions', 2))
+                                      config.section('style').get('max_optional_expressions', 2), identity=config.trusted_identity())
             text = await renderer.render(SocialIntent('offline:preflight', '平静', ('对一个日常小现象保持好奇',)))
             add('LLM_renderer', isinstance(text, str), 'real renderer JSON and grounding checks, output never sent')
         except Exception as exc:
@@ -143,6 +143,17 @@ async def preflight(config):
                             response.raise_for_status()
                             ok = 'text/event-stream' in response.headers.get('content-type', '')
                             # Validate authenticated headers only. Do not consume incoming messages.
+                        response = await client.get(url.rstrip('/') + '/api/v1/sessions', params={'limit': 10000},
+                            headers={'Authorization': 'Bearer ' + token})
+                        response.raise_for_status()
+                        try:
+                            routes = validate_wechat_allowlist(response.json(), adapters.targets)
+                            add('L1_wechat_routes', True,
+                                f"{routes['destinations']} active destinations uniquely mapped, "
+                                f"{routes['inactive_entries']} historical allowlist entries without a session, "
+                                'each send requires fresh validation, no desktop action')
+                        except ValueError as exc:
+                            add('L1_wechat_routes', False, str(exc))
                     add('L1_' + platform, ok, 'read-only status probe' if platform == 'qq' else 'authenticated SSE headers, no messages consumed')
                 except Exception as exc:
                     add('L1_' + platform, False, type(exc).__name__)

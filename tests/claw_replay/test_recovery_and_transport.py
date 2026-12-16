@@ -156,6 +156,9 @@ def test_real_l1_send_contract_on_local_fake_backend(tmp_path,platform):
             calls.append((request.path,await request.json(),request.headers.get('Authorization')))
             return web.json_response({'status':'success','ok':True} if platform=='wechat' else {'status':'ok','retcode':0,'data':{'message_id':1}})
         app=web.Application()
+        async def sessions(request):
+            return web.json_response({'success': True, 'sessions': [{'username': 'R', 'displayName': 'R'}]})
+        app.router.add_get('/api/v1/sessions', sessions)
         app.router.add_post('/wxSend',endpoint)
         app.router.add_post('/send_group_msg',endpoint)
         runner=web.AppRunner(app)
@@ -163,7 +166,7 @@ def test_real_l1_send_contract_on_local_fake_backend(tmp_path,platform):
         site=web.TCPSite(runner,'127.0.0.1',0)
         await site.start()
         port=site._server.sockets[0].getsockname()[1]
-        values['l1'].update(send_host='127.0.0.1',send_port=port,napcat_http=f'http://127.0.0.1:{port}')
+        values['l1'].update(send_host='127.0.0.1',send_port=port,napcat_http=f'http://127.0.0.1:{port}',weflow_base=f'http://127.0.0.1:{port}')
         adapter=L1Adapters(config,store,callback)
         adapter.qq_token='fixture-token'
         adapter.session=aiohttp.ClientSession()

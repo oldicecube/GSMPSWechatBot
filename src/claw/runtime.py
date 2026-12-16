@@ -48,7 +48,7 @@ class ClawRuntime:
             'self_pc': SelfPCWorker(config, self.store), 'codex_async': CodexAsyncWorker(config, self.store)}
         self.router = WorkerRouter(self.tasks, self.workers, Verifier(config.workspace))
         self.renderer = MaiBotRenderer(self.models, self.store, config.path(config.values["self_file"]).read_text(encoding="utf-8"),
-                                        config.section("style").get("max_optional_expressions", 2))
+                                        config.section("style").get("max_optional_expressions", 2), identity=config.trusted_identity())
         self.social = SocialService(config, self.store, self.renderer, self.transport)
         self.incubator = Incubator(self.models, self.store)
         self.arbiter = Arbiter(config, self.store, self.models, self.tasks, self.router,

@@ -55,6 +55,17 @@ class ClawConfig:
     def workspace(self) -> Path:
         return self.path(self.section("computer")["workspace"])
 
+    def trusted_identity(self) -> dict:
+        """Only operator configuration supplies names. Ignore learned styles and chat text."""
+        bot_file = self.root / 'config/bot_config.toml'
+        bot = tomllib.loads(bot_file.read_text(encoding='utf-8')).get('bot', {}) if bot_file.exists() else {}
+        identity = self.section('identity')
+        name = str(identity.get('canonical_name') or bot.get('nickname') or 'Claw').strip()
+        aliases = identity.get('aliases', bot.get('alias_names', []))
+        if not isinstance(aliases, list) or not all(isinstance(x, str) for x in aliases):
+            raise ValueError('identity aliases must be a list of strings')
+        return {'canonical_name': name, 'aliases': list(dict.fromkeys(x.strip() for x in aliases if x.strip()))}
+
     def identities(self) -> set[str]:
         values = set(str(x) for x in self.section("l1").get("self_ids", ()))
         configured = self.local.get("llm", {}).get("bot_wxids", [])
