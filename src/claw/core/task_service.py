@@ -33,6 +33,7 @@ class TaskService:
             state = json.loads(db.execute("SELECT body FROM state WHERE id=1").fetchone()[0])
             state['active_obsessions_count'] = active + 1
             db.execute("UPDATE state SET body=?,revision=revision+1 WHERE id=1", (json_text(state),))
+            db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)", (now, 'task_created', json_text({'task_id': task_id, 'domain': intent.domain, 'stream_id': intent.stream_id})))
             return task_id
 
     def get(self, task_id):
@@ -59,6 +60,7 @@ class TaskService:
                        (status, status if status in TERMINAL else None,
                         json_text(result) if result is not None else None,
                         json_text(verification) if verification is not None else None, now, task_id))
+            db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)", (now, 'task_transition', json_text({'task_id': task_id, 'from': current, 'to': status})))
             if status in TERMINAL:
                 self.store.outbox(db, "outcome-" + task_id, "task_outcome",
                                   {"task_id": task_id, "terminal_status": status})
@@ -82,6 +84,7 @@ class TaskService:
             db.execute("INSERT INTO absorptions VALUES(?,?,?)", (task_id, event_id, now))
             db.execute("UPDATE tasks SET status='ABSORBED',absorbed_at=?,updated_at=? WHERE id=?", (now, now, task_id))
             db.execute("UPDATE outbox SET consumed_at=? WHERE id=?", (now, event_id))
+            db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)", (now, 'task_absorbed', json_text({'task_id': task_id, 'event_id': event_id})))
             # Result processing and any later sharing remain independent durable events.
             self.store.outbox(db, "memory-task-" + task_id, "task_memory", {"task_id": task_id})
             self.store.outbox(db, "wake-task-" + task_id, "task_absorbed", {"task_id": task_id})

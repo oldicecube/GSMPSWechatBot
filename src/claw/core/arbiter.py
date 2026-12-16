@@ -56,7 +56,7 @@ class Arbiter:
     async def handle(self, signal):
         now = time.time()
         if signal.expires_at <= now:
-            self.store.audit('decision', {'source': signal.source, 'action': 'silence', 'reason': 'expired'})
+            self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'action': 'silence', 'reason': 'expired'})
             return
         state = self.store.read_state()
         message = signal.payload.get('message', {})
@@ -64,10 +64,10 @@ class Arbiter:
         hour = datetime.fromtimestamp(now).hour
         settings = self.config.section('planning')
         if settings['quiet_start_hour'] <= hour < settings['quiet_end_hour'] and not mentioned:
-            self.store.audit('decision', {'source': signal.source, 'action': 'silence', 'reason': 'quiet_hours'})
+            self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'action': 'silence', 'reason': 'quiet_hours'})
             return
         if (state.current_mode == 'resting' and now < state.plan_until and not mentioned) or self.leisure(now, mentioned):
-            self.store.audit('decision', {'source': signal.source, 'action': 'silence', 'reason': 'daily_leisure'})
+            self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'action': 'silence', 'reason': 'daily_leisure'})
             return
         if mentioned and state.task_stack:
             def suspend(s):
@@ -82,7 +82,7 @@ class Arbiter:
         verified = [x for x in verified if json.loads(x['intent']).get('stream_id', '') in ('', signal.stream_id)][:3]
         history = self.history(signal.stream_id)
         memories = await self.memory.recall(str(message.get('self_text') or message.get('text') or signal.source), signal.stream_id) if self.memory else []
-        inputs = {'signal': {'source': signal.source, 'payload': signal.payload},
+        inputs = {'signal': {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'payload': signal.payload},
                   'recalled_memories': memories, 'personality': self.personality,
                   'state': {'energy': state.energy, 'mood': state.mood, 'mode': state.current_mode,
                             'focus_depth': state.focus_depth, 'computer': state.computer,
@@ -96,13 +96,13 @@ class Arbiter:
         response = await self.models.complete('decision', [{'role': 'system', 'content': ARBITER_RULES},
                   {'role': 'user', 'content': json_text(inputs)}], json_mode=True, max_tokens=1000)
         if signal.expires_at <= time.time():
-            self.store.audit('decision', {'source': signal.source, 'stream_id': signal.stream_id,
+            self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source,
                                          'action': 'silence', 'reason': 'expired_after_model'})
             return
         action = response.get('action', 'silence')
         if action not in {'silence', 'speak', 'experiment', 'rest', 'refuse'}:
             raise ValueError('invalid arbiter action')
-        self.store.audit('decision', {'source': signal.source, 'stream_id': signal.stream_id, 'action': action,
+        self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'action': action,
                                       'reason': str(response.get('reason', ''))[:300]})
         def update_feeling(current):
             emotion = response.get('emotion', current.mood)
@@ -126,7 +126,7 @@ class Arbiter:
                 return  # One foreground micro-plan, with bounded asynchronous engineering jobs.
             intent = await self.incubator.incubate(signal.payload.get('material', []), message)
             if signal.expires_at <= time.time():
-                self.store.audit('decision', {'source': signal.source, 'action': 'silence', 'reason': 'expired_after_incubation'})
+                self.store.audit('decision', {'signal_id': signal.signal_id, 'stream_id': signal.stream_id, 'source': signal.source, 'action': 'silence', 'reason': 'expired_after_incubation'})
                 return
             if intent:
                 from dataclasses import replace

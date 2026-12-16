@@ -25,7 +25,10 @@ class SocialService:
             count = self.store.rows("SELECT count(*) AS n FROM sends WHERE stream_id=? AND state='SENT' AND created_at>?", (intent.stream_id,time.time()-86400))[0]['n']
             plan = self.config.section('planning')
             if (last and time.time() - last < plan['minimum_social_gap_seconds']) or count >= plan['max_proactive_per_day']:
+                self.store.audit('social_silence', {'stream_id': intent.stream_id, 'reason': 'proactive_rate_limit'})
                 return False
+        self.store.audit('social_intent', {'stream_id': intent.stream_id, 'decision_id': decision_id,
+            'speech_act': intent.speech_act, 'proactive': intent.proactive, 'verified_task_ids': list(intent.verified_task_ids)})
         text = await self.renderer.render(intent)
         if not text:
             self.store.audit('social_silence', {'stream_id': intent.stream_id, 'reason': 'renderer_silence'})

@@ -135,6 +135,11 @@ class MemoryGateway:
         with self.store.transaction() as db:
             db.execute("UPDATE memory_writes SET state='COMMITTED',external_id=?,error=NULL,updated_at=? WHERE id=?",
                        (digest, time.time(), external_id))
+            db.execute('INSERT INTO audit(at,kind,body) VALUES(?,?,?)',
+                       (time.time(), 'memory_written', json_text({'event_id': external_id,
+                        'stream_id': record.get('stream_id', ''), 'source_type': record['source_type'],
+                        'evidence_ids': record['evidence_ids'], 'digest': digest,
+                        'origin': getattr(self.store, 'audit_origin', 'runtime')})))
         return digest
 
     async def write_chat(self, message: ChatMessage):

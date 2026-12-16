@@ -1,0 +1,230 @@
+"""Offline operations regressions. Never start a live transport or adapter."""
+import asyncio
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+import time
+
+import httpx
+import pytest
+
+from src.claw.config import ClawConfig
+from src.claw.contracts import ChatMessage, json_text
+from src.claw.core.state_store import StateStore
+from src.claw.llm import ModelGateway
+from src.claw.style.maibot_renderer import MaiBotRenderer
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_launcher_conflict_cannot_start_adapters(tmp_path, monkeypatch):
+    from scripts import claw_launch
+    config = ClawConfig.load(root=ROOT)
+    values = copy.deepcopy(config.values)
+    values['state_db'] = str(tmp_path / 'state.db')
+    config = ClawConfig(tmp_path, values, {})
+    monkeypatch.setattr(claw_launch.ClawConfig, 'load', lambda: config)
+    monkeypatch.setattr(claw_launch, 'old_runtime_processes', lambda root: [{'pid': 123, 'entrypoint': 'main.py'}])
+    monkeypatch.setattr('src.claw.observability.configure_logging', lambda config, **kwargs: None)
+    monkeypatch.setattr(claw_launch.os, 'chdir', lambda path: None)
+    def forbidden(*args, **kwargs):
+        pytest.fail('conflicting launch must not prepare adapters or launch subprocesses')
+    monkeypatch.setattr(claw_launch, 'prepare_adapters', forbidden)
+    monkeypatch.setattr(claw_launch.subprocess, 'Popen', forbidden)
+    assert claw_launch.main() == 2
+
+
+def test_launcher_reuses_online_adapters(monkeypatch):
+    from scripts import claw_launch
+    monkeypatch.setattr(claw_launch, 'listening', lambda url: True)
+    monkeypatch.setattr(claw_launch.subprocess, 'run', lambda *a, **k: pytest.fail('online NapCat must be reused'))
+    assert claw_launch.prepare_adapters(ClawConfig.load(root=ROOT)) is None
+
+
+def test_missing_expression_source_purges_cached_legacy(tmp_path):
+    store = StateStore(tmp_path / 'state.db')
+    try:
+        with store.transaction() as db:
+            db.execute("INSERT INTO expressions VALUES(1,'old condition','old phrase')")
+        renderer = MaiBotRenderer(None, store, '')
+        assert renderer.import_expressions(tmp_path / 'absent.sqlite3') == 0
+        assert not store.rows('SELECT * FROM expressions')
+        source = tmp_path / 'expressions.sqlite3'
+        with sqlite3.connect(source) as db:
+            db.execute('CREATE TABLE expressions(id,situation,style,checked)')
+            db.executemany('INSERT INTO expressions VALUES(?,?,?,?)', [
+                (1,'群聊接梗或复读该短语','hard phrase',1),
+                (2,'具体波形讨论','legacy',1),
+                (3,'具体波形讨论','unchecked',0),
+                (4,'看到意外的波形结果','有点意思',1),
+                (5,None,'missing condition',1)])
+        assert renderer.import_expressions(source) == 1
+        assert store.rows('SELECT * FROM expressions')[0]['source_id'] == 4
+    finally:
+        store.close()
+
+
+def test_prompt_capture_correlation_truncation_and_optout():
+    async def run(capture):
+        config = ClawConfig.load(root=ROOT)
+        values = copy.deepcopy(config.values)
+        values['audit'].update(capture_prompts=capture, max_capture_chars=1024)
+        events = []
+        gateway = ModelGateway(ClawConfig(config.root, values, {}), lambda k,b: events.append((k,b)))
+        await gateway.client.aclose()
+        gateway.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200,json={'choices':[{'message':{'content':'{"ok":true}'}}]})))
+        messages = [{'role':'user','content':'private-' * 500}]
+        try:
+            await gateway.complete('decision', messages, json_mode=True)
+        finally:
+            await gateway.close()
+        first = events[0][1]
+        assert events[0][0] == 'llm_input'
+        assert first['request_id'] == events[-1][1]['request_id']
+        assert first['sha256'] == hashlib.sha256(json_text(messages).encode()).hexdigest()
+        if capture:
+            assert len(first['prompt']) == 1024 and first['truncated']
+        else:
+            assert 'prompt' not in first
+    asyncio.run(run(True))
+    asyncio.run(run(False))
+
+
+def test_weekly_report_excludes_preflight_and_private_prompt(tmp_path):
+    from scripts.claw_weekly_audit import audit_report
+    store = StateStore(tmp_path / 'state.db')
+    try:
+        store.audit_origin = 'preflight'
+        store.audit('decision', {'action':'silence'})
+        store.audit_origin = 'runtime'
+        store.audit('decision', {'action':'speak', 'stream_id':'wechat:123456789', 'signal_id':'private-id'})
+        store.audit('llm_input', {'prompt':'NEVER PRINT PRIVATE PROMPT'})
+        with store.transaction() as db:
+            db.execute('INSERT INTO audit(at,kind,body) VALUES(?,?,?)', (time.time()-20, 'llm_request', '{"ok":false}'))
+        text = audit_report(store.path)
+        assert 'NEVER PRINT PRIVATE PROMPT' not in text
+        assert '123456789' not in text
+        assert 'private-id' not in text
+        assert '0.0%' in text
+        assert '已排除 1 条' in text
+        assert '另有 1 条' in text
+        assert '模型请求失败 0 次' in text
+    finally:
+        store.close()
+
+
+def test_memory_write_audit_is_idempotent(tmp_path):
+    from src.claw.memory.memory_gateway import MemoryGateway
+    class Models:
+        async def embed(self, text):
+            return [1.0,0.0]
+    class Backend:
+        calls = 0
+        def put(self, *args):
+            self.calls += 1
+            return 'digest'
+    async def run():
+        store = StateStore(tmp_path / 'state.db')
+        backend = Backend()
+        memory = MemoryGateway(Models(), backend, store, 2)
+        record = {'source_type':'chat_event','is_self_message':True,'text':'synthetic',
+                  'stream_id':'wechat:fixture','evidence_ids':['message-id']}
+        try:
+            assert await memory.write(record, 'fixture-write') == 'digest'
+            assert await memory.write(record, 'fixture-write') == 'digest'
+            assert backend.calls == 1
+            events = store.rows("SELECT * FROM audit WHERE kind='memory_written'")
+            assert len(events) == 1
+            assert json.loads(events[0]['body'])['stream_id'] == 'wechat:fixture'
+        finally:
+            store.close()
+    asyncio.run(run())
+
+
+def test_one_click_always_selects_claw_even_with_legacy_environment(tmp_path, monkeypatch):
+    from scripts import claw_launch
+    values = copy.deepcopy(ClawConfig.load(root=ROOT).values)
+    values['state_db'] = str(tmp_path / 'state.db')
+    config = ClawConfig(tmp_path, values, {})
+    monkeypatch.setattr(claw_launch.ClawConfig, 'load', lambda: config)
+    monkeypatch.setattr(claw_launch, 'old_runtime_processes', lambda root: [])
+    monkeypatch.setattr(claw_launch, 'port_available', lambda *args: True)
+    monkeypatch.setattr('src.claw.observability.configure_logging', lambda config, **kwargs: None)
+    monkeypatch.setattr(claw_launch.os, 'chdir', lambda path: None)
+    monkeypatch.setenv('WECHATBOT_RUNTIME', 'legacy')
+    prepared = []
+    monkeypatch.setattr(claw_launch, 'prepare_adapters', lambda config: prepared.append(True))
+    commands = []
+    class Child:
+        def wait(self, **kwargs):
+            return 0
+        def poll(self):
+            return 0
+    def launch(command, **kwargs):
+        commands.append(command)
+        return Child()
+    monkeypatch.setattr(claw_launch.subprocess, 'Popen', launch)
+    assert claw_launch.main() == 0
+    assert prepared == [True]
+    # A completed invocation must release the writer lock for the next start.
+    assert claw_launch.main() == 0
+    assert prepared == [True, True]
+    assert len(commands) == 2
+    assert Path(commands[0][-1]).name == 'claw_main.py'
+    bat = (ROOT / 'start.bat').read_text(encoding='utf-8')
+    assert 'python -u scripts\\claw_launch.py' in bat
+    assert 'python -u main.py' not in bat
+
+
+def test_qq_preflight_websocket_only_checks_handshake():
+    from aiohttp import web
+    from src.claw.preflight import probe_qq_websocket
+    async def run():
+        authenticated = []
+        async def socket_handler(request):
+            authenticated.append(request.headers.get('Authorization'))
+            websocket = web.WebSocketResponse()
+            await websocket.prepare(request)
+            async for frame in websocket:
+                pytest.fail('preflight must not send application frames')
+            return websocket
+        app = web.Application()
+        app.router.add_get('/onebot', socket_handler)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, '127.0.0.1', 0)
+        await site.start()
+        try:
+            port = site._server.sockets[0].getsockname()[1]
+            assert await probe_qq_websocket(f'ws://127.0.0.1:{port}/onebot', 'synthetic-token')
+            assert authenticated == ['Bearer synthetic-token']
+        finally:
+            await runner.cleanup()
+    asyncio.run(run())
+
+
+def test_launcher_and_runtime_have_separate_log_files(tmp_path):
+    import logging
+    from logging.handlers import RotatingFileHandler
+    from src.claw.observability import configure_logging
+    config = ClawConfig(tmp_path, {"audit": {"log_max_bytes": 256, "log_backups": 1}}, {})
+    root_logger = logging.getLogger()
+    existing = list(root_logger.handlers)
+    previous_level = root_logger.level
+    try:
+        configure_logging(config, filename="launcher.log")
+        configure_logging(config)
+        owned = [handler for handler in root_logger.handlers if handler not in existing]
+        paths = {Path(handler.baseFilename).name for handler in owned if isinstance(handler, RotatingFileHandler)}
+        assert paths == {"launcher.log", "runtime.log"}
+        logging.getLogger(__name__).info("synthetic rotation probe %s", "x" * 512)
+        assert (tmp_path / "logs/claw/runtime.log").exists()
+        assert (tmp_path / "logs/claw/launcher.log").exists()
+    finally:
+        for handler in list(root_logger.handlers):
+            if handler not in existing:
+                root_logger.removeHandler(handler)
+                handler.close()
+        root_logger.setLevel(previous_level)

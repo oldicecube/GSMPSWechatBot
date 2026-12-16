@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parent
 
 async def execute(args):
     config = ClawConfig.load(args.config, ROOT)
+    from src.claw.observability import configure_logging, save_preflight
+    configure_logging(config)
     if args.preflight:
         from src.claw.preflight import preflight
         result = await preflight(config)
+        save_preflight(config, result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['ready'] else 2
     if args.simulate:
@@ -33,9 +36,11 @@ async def execute(args):
         raise RuntimeError('WeChat sender port is occupied')
     from src.claw.preflight import preflight
     health = await preflight(config)
+    save_preflight(config, health)
     if not health['ready']:
         print(json.dumps(health, ensure_ascii=False, indent=2))
         raise RuntimeError('Production preflight failed. No L1 sender was started.')
+    logging.info('Production preflight passed. Starting the independent Claw runtime.')
     from src.A_memorix.core.runtime.runtime_writer_lock import RuntimeWriterLock
     lock = RuntimeWriterLock(config.path('data/claw/runtime.lock'))
     lock.acquire()

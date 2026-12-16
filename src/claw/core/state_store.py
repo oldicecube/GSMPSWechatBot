@@ -91,6 +91,7 @@ class StateStore:
             return [dict(x) for x in self.db.execute(sql, params).fetchall()]
 
     def audit(self, kind: str, body: dict):
+        body = {**body, 'origin': getattr(self, 'audit_origin', 'runtime')}
         with self.transaction() as db:
             db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)", (time.time(), kind, json_text(body)))
 

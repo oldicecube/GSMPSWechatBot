@@ -26,7 +26,6 @@ max_event_age_seconds = 180
 
 [memory]
 backend_dir = "data/a-memorix/claw-v2"
-legacy_metadata = "data/a-memorix/metadata/metadata.db"
 embedding_dimension = 1024
 send_dimensions = true
 allow_metadata_only = false
@@ -75,5 +74,19 @@ abandon_threshold = 0.15
 personality_drift_threshold = 0.25
 
 [style]
-expressions_source = "data/MaiBot.db"
+expressions_source = "data/claw/expressions.sqlite3"
 max_optional_expressions = 2
+
+
+[startup]
+weflow_autostart = true
+napcat_autostart = true
+adapter_wait_seconds = 120
+
+[audit]
+capture_prompts = true
+max_capture_chars = 40000
+log_max_bytes = 2097152
+log_backups = 3
+minimum_free_bytes = 67108864
+warning_free_bytes = 536870912

@@ -102,14 +102,22 @@ class ClawRuntime:
                            (message.stream_id, message.sender, rule, mid, time.time()))
             if not message.is_self_message:
                 # Coalesce a burst while preserving all canonical messages in history.
+                superseded = db.execute("SELECT id,source FROM signals WHERE stream_id=? AND source IN ('group_chat','idle_proactive_chat') AND state='PENDING'",
+                                        (message.stream_id,)).fetchall()
                 db.execute("UPDATE signals SET state='SUPERSEDED' WHERE stream_id=? AND source IN ('group_chat','idle_proactive_chat') AND state='PENDING'",
                            (message.stream_id,))
                 now = time.time()
+                for prior in superseded:
+                    db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)",
+                               (now, 'wake_finished', json_text({'signal_id': prior['id'], 'source': prior['source'], 'stream_id': message.stream_id, 'state': 'SUPERSEDED'})))
                 signal = WakeSignal('chat-' + mid, 'group_chat', message.stream_id,
                                     {'message': json.loads(json_text(message))}, now,
                                     now + self.config.section('planning')['wake_ttl_seconds'])
-                db.execute('INSERT OR IGNORE INTO signals(id,source,stream_id,payload,created_at,expires_at) VALUES(?,?,?,?,?,?)',
-                           (signal.signal_id, signal.source, signal.stream_id, json_text(signal.payload), now, signal.expires_at))
+                inserted = db.execute('INSERT OR IGNORE INTO signals(id,source,stream_id,payload,created_at,expires_at) VALUES(?,?,?,?,?,?)',
+                           (signal.signal_id, signal.source, signal.stream_id, json_text(signal.payload), now, signal.expires_at)).rowcount
+                if inserted:
+                    db.execute("INSERT INTO audit(at,kind,body) VALUES(?,?,?)",
+                               (now, 'wake_published', json_text({'signal_id': signal.signal_id, 'source': signal.source, 'stream_id': signal.stream_id})))
         return True
 
     async def drain_outbox(self):

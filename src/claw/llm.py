@@ -78,6 +78,18 @@ class ModelGateway:
 
     async def complete(self, layer, messages, *, json_mode=False, max_tokens=1200):
         errors = []
+        import hashlib
+        from uuid import uuid4
+        from .contracts import json_text
+        request_id = 'llm-' + uuid4().hex
+        prompt = json_text(messages)
+        options = self.config.section('audit')
+        evidence = {'request_id': request_id, 'layer': layer, 'sha256': hashlib.sha256(prompt.encode()).hexdigest(),
+                    'characters': len(prompt), 'message_count': len(messages)}
+        if options.get('capture_prompts', False):
+            limit = max(1024, int(options.get('max_capture_chars', 40000)))
+            evidence.update(prompt=prompt[:limit], truncated=len(prompt) > limit)
+        self.audit('llm_input', evidence)
         for model, provider in self.resolve(layer):
             begin = time.time()
             try:
@@ -92,13 +104,13 @@ class ModelGateway:
                 if not isinstance(content, str) or not content.strip():
                     raise ModelError('empty completion')
                 parsed = parse_json(content) if json_mode else content.strip()
-                self.audit('llm_request', {'layer': layer, 'model': model['name'], 'ok': True,
+                self.audit('llm_request', {'request_id': request_id, 'layer': layer, 'model': model['name'], 'ok': True,
                                            'seconds': round(time.time() - begin, 3)})
                 return parsed
             except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError, ModelError) as exc:
                 # Provider response bodies can contain private prompts. Never log them.
                 errors.append(model['name'] + '/' + type(exc).__name__)
-                self.audit('llm_request', {'layer': layer, 'model': model['name'], 'ok': False,
+                self.audit('llm_request', {'request_id': request_id, 'layer': layer, 'model': model['name'], 'ok': False,
                                            'error_type': type(exc).__name__,
                                            'status_code': exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None})
         raise ModelError('all configured providers failed ' + ', '.join(errors))

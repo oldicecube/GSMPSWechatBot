@@ -390,3 +390,24 @@ def test_slow_renderer_cannot_send_after_wake_expires(tmp_path):
         finally:
             store.close()
     asyncio.run(run())
+
+
+def test_task_and_wake_state_changes_are_audited(tmp_path):
+    store = StateStore(tmp_path / 'audit.db')
+    from src.claw.core.bus import EventBus
+    from src.claw.core.events import WakeSignal
+    tasks = TaskService(store)
+    tid = tasks.create(make_intent())
+    tasks.transition(tid, 'DISPATCHED')
+    bus = EventBus(store)
+    now = time.time()
+    bus.publish(WakeSignal('wake-test', 'idle_proactive_chat', 'room', {}, now, now + 60))
+    assert bus.claim(now) is not None
+    bus.finish('wake-test', 'REJECTED')
+    tasks.transition(tid, 'FAILED')
+    tasks.absorb(tid)
+    kinds = [x['kind'] for x in store.rows('SELECT kind FROM audit ORDER BY id')]
+    assert kinds.count('task_created') == 1
+    assert kinds.count('task_transition') == 2
+    assert kinds.count('task_absorbed') == 1
+    assert {'wake_published', 'wake_claimed', 'wake_finished'} <= set(kinds)

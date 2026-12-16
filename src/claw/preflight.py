@@ -20,6 +20,16 @@ from .runtime_support import old_runtime_processes, port_available
 from .workers.workspace import prepare_workspace
 
 
+async def probe_qq_websocket(url, token):
+    """Validate the configured receive channel without consuming message frames."""
+    import aiohttp
+    headers = {'Authorization': 'Bearer ' + token} if token else {}
+    async with asyncio.timeout(8):
+        async with aiohttp.ClientSession(trust_env=False) as client:
+            async with client.ws_connect(url, headers=headers) as websocket:
+                return not websocket.closed
+
+
 async def preflight(config):
     checks = []
     def add(name, ok, detail='', blocked=False):
@@ -30,7 +40,18 @@ async def preflight(config):
         add('configuration', True, 'Claw v2 independent configuration loaded')
         text = config.path(config.values['self_file']).read_text(encoding='utf-8')
         add('SELF.md', bool(text.strip()), 'personality file readable')
-        store = StateStore(config.path(config.values['state_db']))
+        state_path = config.path(config.values['state_db'])
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(state_path.parent).free
+        minimum = config.section('audit').get('minimum_free_bytes', 64*1024*1024)
+        add('state_disk_space', free >= minimum, f'{free // (1024*1024)} MiB free, minimum {minimum // (1024*1024)} MiB')
+        if free < minimum:
+            return {'ready': False, 'checks': checks, 'safety': 'No L1 sender started. Insufficient database disk space.'}
+        if free < config.section('audit').get('warning_free_bytes', 512*1024*1024):
+            import logging
+            logging.warning('State database drive has limited free space, %s MiB. Review the cleanup inventory.', free // (1024*1024))
+        store = StateStore(state_path)
+        store.audit_origin = 'preflight'
         add('SQLite', store.rows('PRAGMA integrity_check')[0]['integrity_check'] == 'ok', 'independent schema v2')
         prepare_workspace(config.workspace)
         for directory in ('chrome-profile', 'notes', 'projects', 'jobs', 'evidence'):
@@ -93,6 +114,11 @@ async def preflight(config):
             add('LLM_renderer', isinstance(text, str), 'real renderer JSON and grounding checks, output never sent')
         except Exception as exc:
             add('LLM_renderer', False, type(exc).__name__)
+        expression_source = config.path(config.section('style')['expressions_source'])
+        legacy_paths = {config.path('data/MaiBot.db'), config.path('data/llm_learning.sqlite3')}
+        memory_root = config.path(config.section('memory')['backend_dir'])
+        isolated = expression_source not in legacy_paths and memory_root == config.path('data/a-memorix/claw-v2')
+        add('legacy_data_isolation', isolated, 'dedicated memory namespace and expression source')
         adapters = L1Adapters(config, store, None)
         add('self_identity', bool(adapters.self_ids), 'configured bot identities present')
         async with httpx.AsyncClient(timeout=8, trust_env=False, follow_redirects=False) as client:
@@ -120,6 +146,12 @@ async def preflight(config):
                     add('L1_' + platform, ok, 'read-only status probe' if platform == 'qq' else 'authenticated SSE headers, no messages consumed')
                 except Exception as exc:
                     add('L1_' + platform, False, type(exc).__name__)
+        if config.section('l1').get('qq_enabled'):
+            try:
+                ok = await probe_qq_websocket(config.section('l1')['napcat_ws'], adapters.qq_token)
+                add('L1_qq_websocket', ok, 'authenticated WebSocket handshake, no messages consumed')
+            except Exception as exc:
+                add('L1_qq_websocket', False, type(exc).__name__)
         conflicts = old_runtime_processes(config.root)
         add('runtime_exclusion', not conflicts, json.dumps(conflicts), blocked=True)
         l1 = config.section('l1')

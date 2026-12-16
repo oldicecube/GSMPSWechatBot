@@ -20,8 +20,9 @@ def audit_report(database, days=7):
         db.row_factory = sqlite3.Row
         messages = [dict(x) for x in db.execute('SELECT * FROM messages WHERE timestamp>=? ORDER BY timestamp', (since,))]
         tasks = [dict(x) for x in db.execute('SELECT * FROM tasks WHERE created_at>=?', (since,))]
-        events = [dict(x) for x in db.execute('SELECT * FROM audit WHERE at>=?', (since,))]
+        events = [dict(x) for x in db.execute("SELECT id,at,kind,CASE WHEN kind='llm_input' THEN json_remove(body,'$.prompt') ELSE body END AS body FROM audit WHERE at>=? ORDER BY at,id", (since,))]
         signals = [dict(x) for x in db.execute('SELECT state,count(*) AS n FROM signals WHERE created_at>=? GROUP BY state', (since,))]
+        first_runtime = db.execute("SELECT min(at) FROM audit WHERE kind='runtime_start'").fetchone()[0]
         writes = [dict(x) for x in db.execute('SELECT state,count(*) AS n FROM memory_writes WHERE updated_at>=? GROUP BY state', (since,))]
     def alias(value, prefix='成员'):
         return prefix + '-' + hashlib.sha256((str(path) + str(value)).encode()).hexdigest()[:8]
@@ -41,6 +42,11 @@ def audit_report(database, days=7):
     own = sum(x['is_self'] for x in messages)
     inbound = len(messages)-own
     parsed = [(x, json.loads(x['body'])) for x in events]
+    preflight_events = sum(v.get('origin') == 'preflight' for _, v in parsed)
+    parsed = [(x, v) for x, v in parsed if v.get('origin') != 'preflight']
+    unclassified = [(x, v) for x, v in parsed if not v.get('origin') and (first_runtime is None or x['at'] < first_runtime)]
+    unclassified_ids = {x['id'] for x, _ in unclassified}
+    parsed = [(x, v) for x, v in parsed if x['id'] not in unclassified_ids]
     decisions = [v for x,v in parsed if x['kind']=='decision']
     silence = sum(v.get('action')=='silence' for v in decisions)
     def ratio(n,d):
@@ -58,6 +64,31 @@ def audit_report(database, days=7):
         lines.append(f"|{datetime.fromtimestamp(row['timestamp']):%m-%d %H:%M:%S}|{identities[row['stream_id']]}|{'自己' if row['is_self'] else alias(value['sender'])}|{redact(value['self_text'])}|")
     if len(messages)<10:
         lines.append(f'\n当前只有 {len(messages)} 条互动样本，未补造十条记录。')
+    lines += ['', '## 决策与执行时间线', '', f'已排除 {preflight_events} 条标记为 preflight 的自检事件。另有 {len(unclassified)} 条首次运行前、来源未标记的历史事件，单独保留原始证据，不计入运行效果。', '', '|时间|事件|来源或状态|群|任务或请求|', '|---|---|---|---|---|']
+    labels = {'task_created':'任务创建', 'task_transition':'任务状态变化', 'task_absorbed':'结果吸收',
+              'wake_published':'唤醒进入队列', 'wake_claimed':'唤醒被领取', 'wake_expired':'唤醒过期',
+              'wake_finished':'唤醒处理结束', 'decision':'规划决策', 'social_intent':'社交意图',
+              'social_sent':'发送回执', 'social_silence':'保持沉默', 'send_uncertain':'发送待核实',
+              'llm_request':'模型调用', 'embedding_health':'Embedding 探针', 'dreaming':'夜间整理',
+              'memory_written':'记忆写入', 'outbox_failure':'结果队列异常'}
+    timeline = [(event, value) for event, value in parsed if event['kind'] in labels]
+    for event, value in timeline[-60:]:
+        source = value.get('source') or value.get('to') or value.get('state') or value.get('action') or value.get('reason') or value.get('layer') or '记录'
+        stream = value.get('stream_id')
+        group = identities.get(stream, alias(stream, '群')) if stream else '—'
+        reference = value.get('task_id') or value.get('request_id') or value.get('signal_id') or value.get('send_id')
+        reference = alias(reference, '事件') if reference else '—'
+        lines.append(f"|{datetime.fromtimestamp(event['at']):%m-%d %H:%M:%S}|{labels[event['kind']]}|{redact(source)}|{group}|{reference}|")
+    if not timeline:
+        lines.append('|—|尚无决策或执行事件|—|—|—|')
+    frequencies = {}
+    for event, value in parsed:
+        frequencies[event['kind']] = frequencies.get(event['kind'], 0) + 1
+    lines += ['', '### 事件覆盖', '', '|事件类型|数量|', '|---|---|']
+    lines += [f'|{redact(kind)}|{count}|' for kind, count in sorted(frequencies.items())]
+    failures = sum(event['kind'] in {'outbox_failure', 'decision_error', 'scheduler_error', 'l1_disconnect', 'send_uncertain'} for event, _ in parsed)
+    model_failures = sum(event['kind'] == 'llm_request' and not value.get('ok') for event, value in parsed)
+    lines += ['', f'运行异常事件 {failures} 条，模型请求失败 {model_failures} 次。零样本时不能据此判断服务健康。']
     lines += ['', '## 任务与兴趣', '', '|终态或当前状态|数量|', '|---|---|']
     counts, domains = {}, {}
     for row in tasks:
