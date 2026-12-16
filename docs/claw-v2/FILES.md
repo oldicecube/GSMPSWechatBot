@@ -1,6 +1,6 @@
 # 完整改动文件清单
 
-相对于封存基线共 58 个文件。生产数据库、日志和本机 node_modules 不在版本清单中。
+相对于封存基线 857b59a18fd66d0ead7b4b9988ba16e511888169 共 63 个版本化文件。包含上轮新架构与本轮启动、隔离、审计增强。生产数据库、原始日志、凭据与本机依赖未加入 Git。
 
 |文件|用途|
 |---|---|
@@ -9,13 +9,15 @@
 |`config/claw_config.toml`|独立配置、模型路由、信源与阈值|
 |`core/__init__.py`|修复根目录 core 命名空间与测试导入兼容|
 |`core/worker.py`|旧收发链复用共享自身回显分类|
+|`docs/claw-v2/CLEANUP_INVENTORY_20261216.md`|全 D 盘及仓库脚本、临时目录候选清单，供用户决定删除|
 |`docs/claw-v2/FILES.md`|本次完整版本化改动清单|
-|`docs/claw-v2/README.md`|架构、安装、生产切换、回退与限制说明|
+|`docs/claw-v2/README.md`|架构、备份、原 start.bat 实战启动与限制说明|
 |`docs/claw-v2/VERIFICATION.md`|最终验证结果、外部阻断与重跑命令|
 |`docs/claw-v2/WEEKLY_AUDIT_SAMPLE.md`|明确标记的离线合成体检样本|
 |`main.py`|保留旧入口，仅添加反向运行互斥保护|
 |`plugins/idle_proactive_chat/plugin.py`|旧闲置信号由高优先级降为低优先级|
 |`requirements-claw.txt`|复用运行依赖并固定 Playwright 版本|
+|`scripts/claw_launch.py`|新入口启动器、双击互斥、L1 服务准备与 preflight 门控|
 |`scripts/claw_legacy_regression.py`|旧插件独立回归 runner 和 Windows 测试兼容|
 |`scripts/claw_weekly_audit.py`|只读 SQLite Markdown 周报与脱敏切片|
 |`src/A_memorix/core/__init__.py`|存储导入惰性化，隔离旧 runtime 与 hook|
@@ -42,6 +44,7 @@
 |`src/claw/memory/__init__.py`|包入口，维持新架构模块边界|
 |`src/claw/memory/dreamer.py`|热情衰减、关系边界与人格漂移检查|
 |`src/claw/memory/memory_gateway.py`|原生 A_memorix、Embedding 强探针与来源门控|
+|`src/claw/observability.py`|父子进程独立轮转日志与原子 preflight 结果保存|
 |`src/claw/preflight.py`|真实依赖与业务 JSON 契约自检，不发送群聊消息|
 |`src/claw/runtime.py`|独立主循环、统一事件与后台执行集成|
 |`src/claw/runtime_support.py`|运行互斥、端口检测与明确拒绝识别|
@@ -58,14 +61,18 @@
 |`src/claw/workers/verifier.py`|文件、测试、截图与 DOM 客观验收|
 |`src/claw/workers/workspace.py`|工作区目录准备与路径越界检查|
 |`src/services/send_service.py`|出站正文与引用组件分离|
+|`start.bat`|原一键入口改为仅启动 Claw，退出后生成只读周报|
 |`tests/claw_replay/incidents.json`|按故障编号和审计摘录重建的最小脱敏夹具|
 |`tests/claw_replay/test_incidents.py`|十类故障回放及记忆、幂等和离线闭环测试|
+|`tests/claw_replay/test_operations.py`|一键启动、QQ 握手、表达隔离、审计隐私与幂等回归|
 |`tests/claw_replay/test_recovery_and_transport.py`|恢复、真实适配契约替身、隔离和网关回归|
 |`utils/message_identity.py`|自身多账号、别名与回显统一判定|
 
 ## 本机生成内容
 
-- `data/claw_state.db` 与 `data/a-memorix/claw-v2` 为新运行时独立状态，未加入 Git。
-- `C:\MaiWorkspace` 的 ACP 安装、独立 Codex home、Chrome profile 和持久产物未加入 Git。
-- `output/claw/` 保存原始测试输出、自检、模型与记忆探针、演练数据库和日志，未加入 Git。
-- 可公开复核的摘要与合成周报样本随本目录文档提交，不包含生产群号、成员账号或凭据。
+- data/claw_state.db、data/a-memorix/claw-v2、data/claw/preflight-latest.json 与 logs/claw 为新运行时私有数据。
+- C:\MaiWorkspace\backups\wechatbot-pre-claw-20261216-stopped 保存停机后的 20 个 SQLite 与 2 个 ZIP，不提交远端。
+- C:\MaiWorkspace\audits\claw-20261216 保存本轮测试、自检、扫描和离线演练证据。
+- output/claw 保存上轮组件探针和测试产物。
+- C:\MaiWorkspace 的 ACP、独立 Codex home、Chrome profile 和持久产物不加入 Git。
+- 版本化周报为明确标记的合成样本，原始生产聊天内容与完整 Prompt 不提交。

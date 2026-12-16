@@ -4,9 +4,11 @@
 
 ## 当前交付状态
 
-独立入口、四层执行链、持久状态、原生 A_memorix 网关、回放测试与离线演练已经实现。本机生产自检尚未全绿。旧 `main.py` 进程占用发送端口，NapCat HTTP/WS 当前不可达。开发期间没有停止旧服务，没有启动 Claw 生产循环，没有向真实群聊发送消息，也没有操作生产微信桌面。
+独立入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 进程已按用户授权停止，PID 12340，端口 9999 已释放。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。WeFlow 在线，NapCat HTTP/WS 当前未启动。最新真实 preflight 为 24 项，22 PASS、NapCat HTTP/WS 两项 FAIL，退出码 2，因此当前仍被正确阻止进入实战循环。
 
-详细测试结果见 [VERIFICATION.md](VERIFICATION.md)，完整改动清单见 [FILES.md](FILES.md)。
+双击仓库根目录 `start.bat` 会经 `scripts/claw_launch.py` 启动 Claw。Launcher 先执行进程与端口互斥检查，复用或准备配置中的 WeFlow/NapCat，再运行完整 preflight。NapCat 需要 QQ 登录后 API 才能就绪。全项通过后才进入运行时。无需切换旧入口或设置旧 runtime 环境变量。
+
+详细结果见 [VERIFICATION.md](VERIFICATION.md)，改动清单见 [FILES.md](FILES.md)，D 盘候选清单见 [CLEANUP_INVENTORY_20261216.md](CLEANUP_INVENTORY_20261216.md)。
 
 ## 归档与分支
 
@@ -19,7 +21,7 @@
 
 旧分支与标签已推送，后续重构只提交到新分支。Git 标签可以被有权限的用户移动或删除。应在托管平台为旧分支开启 Branch Protection，并配置 tag ruleset 保护归档标签。
 
-基线保存 Git 管理的文件及当时可加入版本库的改动。被忽略的生产数据库、日志、`config.json`、会话与运行凭据没有放进 Git，这不是这些文件的备份。生产切换前应另外保留它们的受控副本。不要把包含凭据的配置提交到远端。
+基线保存 Git 管理的文件及当时可加入版本库的改动。被忽略的生产数据库、日志、`config.json`、会话与运行凭据没有放进 Git，这不是这些文件的备份。停机后已将旧数据库与配置备份至 C:\MaiWorkspace\backups\wechatbot-pre-claw-20261216-stopped，共 20 个 SQLite 备份及 2 个 ZIP，详情见验证记录。不要把包含凭据的配置提交到远端。
 
 ## 四层边界
 
@@ -84,7 +86,7 @@ Dreaming 每夜按配置衰减热情、取消低热情任务、提炼有证据�
 
 L4 仅消费 SocialIntent 和独立 SELF 文本，包含情绪、要点、结构化历史、关系边界和已经验收的产物引用。任务队列、执行报告原文、规划状态和旧 hook 不进入 L4 Prompt。
 
-旧表达库以只读方式导入独立清洗表，仅保留 checked=1、非 legacy、非泛化复读场景的数据，保留已有语用条件。没有捏造无法恢复的原始场景。最多按当前内容匹配两条可选表达，不读取旧 30% 随机强制黑话策略。原始 MaiBot.db 未改动。
+表达来源固定为独立的 `data/claw/expressions.sqlite3`。旧 MaiBot.db、旧 slang/style/behavior 库与旧 A_memorix namespace 均不参与 Claw。初始表达表为空，旧原始库不改动。自动导入旧表达已关闭，避免旧数据污染新表达层。
 
 宿主校验完成事实的验收 ID、跨群分享范围和明显的完成/未来时态冲突。自然语言正则不是完整事实证明，仍需通过周报和实际运行观察表达质量。
 
@@ -101,46 +103,24 @@ npm.cmd install --prefix C:\MaiWorkspace\tools\claw-acp @agentclientprotocol/cod
 
 上述安装命令供重新部署使用。本次已具备运行依赖。pytest-asyncio 1.5.0 安装在 `C:\MaiWorkspace\tools\claw-test-deps`，旧测试兼容 runner 会临时加载，未修改全局 Python 包。
 
-## 从冷备份切换到生产
+## 一键启动与实战前检查
 
-下面步骤会启动实际服务，仅在明确准备实战时执行。此次开发没有执行它们。
+用户双击 `start.bat` 即运行上述 Claw launcher。启动前确认旧入口未运行、QQ 登录正常，并查看启动窗口中的自检结果。Launcher 可按配置调用仓库现有 NapCat 启动脚本，并等待 API。当前此机 NapCat HTTP 与 WS 未监听，启动器会尝试启动服务并等待配置的最长 120 秒。若依然无法就绪，则安全退出，不启动发送循环。不得通过禁用 QQ 检查绕过。
 
-1. 在旧机器人的控制台按 Ctrl+C 正常退出 `main.py`，等待旧发送服务退出。不要同时保留两个入口。旧入口退出时可能连带关闭它拥有的 WeFlow/NapCat，需要确认后重新准备这些服务。
-2. 在独立终端准备 WeFlow。若 5031 已有健康实例，不重复启动。按现有 wrapper 的启动方式，优先使用仓库 `WeFlow.exe`。
-
-```powershell
-Set-Location 'D:\Wechat Bot\weflow-core'
-.\WeFlow.exe dist/index.js 'D:\Wechat Bot\config.json'
-```
-
-若本机没有 `WeFlow.exe`，现有 wrapper 的兼容方式是使用 `node dist/index.js`。应先核对部署目录和微信接入配置。
-
-3. 按现有配置准备 NapCat，检查 QQ 已登录、HTTP 13010 与 WS 13011 可达。可使用仓库脚本，`-IfConfigured` 只在已配置自动启动时生效。
+自检使用真实模型、Embedding、WeFlow 和 ACP 空会话探针，并写入独立 Claw 状态与日志，不会消费群聊事件或发送消息。可单独运行下面命令查看自检结果。正式运行要求全部检查通过。
 
 ```powershell
-Set-Location 'D:\Wechat Bot'
-powershell.exe -NoProfile -File .\scripts\start_napcat.ps1 -IfConfigured -Background
+python claw_main.py --preflight
 ```
 
-4. 核对 `config.json` 的白名单、自身 wxid、WeFlow token，以及 bot_config 中的 QQ 账号和允许群。`claw_config.toml` 默认继承这些生产配置，没有扩大允许群范围。核对模型凭据和独立持久工作区权限。
-5. 执行自检，退出码为 0 且所有检查 PASS 后再启动。
+完整通过后再双击 `start.bat`。日常无需直接运行旧 `main.py`。停止新运行时在启动窗口按 Ctrl+C。旧配置和旧状态已备份，未删除。
 
-```powershell
-Set-Location 'D:\Wechat Bot'
-python -B claw_main.py --preflight
-python -B claw_main.py
-```
-
-生产启动本身会再次运行自检并持有独立 writer lock。当前任一必需项不通过就拒绝进入主循环。不要通过关闭 QQ 或移除互斥检查伪造通过。
-
-初次启动会进行真实信源读取、记忆探针与模型调用，并可能在白名单群聊发言。旧 Dashboard 不控制 Claw 的状态和配置，不应把旧 WebUI 的开关当成新运行时开关。
-
-停止 Claw 使用其终端的 Ctrl+C。需要回退时先确认 Claw 完全退出，再启动旧 `main.py`。两个入口均有同仓库进程检查，新入口还有 writer lock 和端口检查。旧状态库与新状态库隔离，回退不会自动合并新记忆。
+日志与审计见下方体检命令。Prompt 审计默认开启，状态库中会保存截断至 40000 字符的完整输入，可能包含聊天隐私。若不需要逐字取证，可在 `config/claw_config.toml` 将 `[audit].capture_prompts` 设为 false，只保留 SHA256、字符数、请求结果和时间戳。运行时与 launcher 分文件轮转，各约 8 MiB，两组约 16 MiB，SQLite 审计库目前没有自动保留期限，持续使用会增长。D 盘空间约 462 MiB，周报和旧数据备份置于 C 盘。
 
 ## 日常只读体检
 
 ```powershell
-python -B scripts/claw_weekly_audit.py --database data/claw_state.db --days 7 --output output/claw/weekly-audit.md
+python -B scripts/claw_weekly_audit.py --database data/claw_state.db --days 7 --output C:\MaiWorkspace\audits\claw-weekly-audit.md
 ```
 
 脚本以 SQLite mode=ro 读取业务库，输出报告文件，不调用模型或收发群聊消息。统计参与率、沉默率、最近十条脱敏互动、任务终态、热情放弃率、领域分布、Embedding 和人格漂移。脱敏依据已知身份映射与标识正则，公开报告前仍需人工检查正文中出现的其他姓名或隐私。

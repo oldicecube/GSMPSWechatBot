@@ -1,29 +1,27 @@
 # Claw v2 验证记录
 
-验证日期为 2026 年 12 月 16 日，环境为 Windows、Python 3.13，工作目录为 `D:\Wechat Bot`。本次没有启动 Claw 生产循环，没有向真实微信或 QQ 群发送消息，没有操作生产微信桌面，也没有停止原有机器人。
+验证日期为 2026 年 12 月 16 日，环境为 Windows、Python 3.13，目录为 D:\Wechat Bot。本文取代早前未停止旧入口时的检查结论。已按用户授权停止旧 main.py 进程 PID 12340，未重启。未启动 Claw 生产循环，未启动 NapCat，未向真实微信群或 QQ 群发送消息，未操作生产微信桌面。
 
 ## 交付结论
 
-代码、独立配置、自动化回放与本地模拟闭环已完成。生产启动自检仍为失败退出，退出码 2，`ready=false`。当前不能宣称已经通过全部仓库测试或已经具备本机直接上线的全部外部条件。
+新架构代码、独立配置、一键启动、审计增强和离线闭环已经通过本轮 Python 回归。真实 preflight 共 24 项，22 PASS、2 FAIL，退出码 2，ready=false。失败项为 NapCat HTTP 13010 和 WebSocket 13011 未监听。WeFlow 鉴权、真实模型、Embedding、原生独立记忆、ACP 空 session 和持久工作区检查通过。当前仍不能宣称本机实战前置条件全满足。
 
-最终配置下共检查 21 项，其中 18 项 PASS、1 项 FAIL、2 项 BLOCKED。外部条件是 NapCat 不可达、旧 `main.py` 仍运行，以及发送端口 9999 被占用。未通过关闭 QQ、停止旧服务或绕开检查来改变结果。
+start.bat 会准备配置中的 L1 服务，再由 claw_main.py 执行完整 preflight。NapCat 自动启动后可能需要 QQ 登录，服务健康后才能进入业务循环。此次只对启动器执行 mock 验证，没有双击 start.bat 或运行新生产循环。
 
 ## 自动化测试
 
 |范围|最终结果|说明|
 |---|---|---|
-|`python -B -m pytest tests -q`|248 passed，3 warnings，15.88 秒|包括原有根目录基准 205 项及 Claw 回放 43 项|
-|`python -B -m pytest tests/claw_replay -q`|43 passed，1 warning，7.64 秒|单独复跑，同一批测试不重复计入总数|
-|旧 mai-life 插件|309 passed，1 warning|独立兼容 runner|
-|旧 forward_messages_auto 插件|92 passed，1 warning|独立兼容 runner|
-|旧 idle_proactive_chat 插件|22 passed，1 warning|独立兼容 runner|
-|额外旧 Dashboard 测试|3415 passed，165 failed，22 skipped|共 3602 项，247 个文件中 212 通过、35 失败|
-|Python AST 检查|50 个新增或修改 Python 文件通过|不执行生产入口|
-|`git diff --check`|通过|无空白错误|
+|python -m pytest tests -q|258 passed，3 warnings|含 Claw 53 项，不重复计数|
+|python -m pytest tests/claw_replay -q|53 passed，1 warning|十类故障与运维回归|
+|旧 mai-life 独立基准|309 passed，1 warning|claw_legacy_regression.py mailife|
+|旧 forward_messages_auto 独立基准|92 passed，1 warning|claw_legacy_regression.py forward|
+|旧 idle_proactive_chat 独立基准|22 passed，1 warning|claw_legacy_regression.py idle|
+|本轮离线端到端|通过|真实 SQLite / A_memorix / 文件验收，模型、执行器和发送为替身|
 
-Dashboard 执行约 1029.71 秒。典型失败涉及 fixture 缺少 `model_type`、config-api mock 缺少 `getModelConfig`、i18n 和 DOM 结构等。此次没有修改前端，也没有在封存基线上重新跑同一套测试，因此不能断言已经逐项证明它们全是基线失败。其失败保留为交付缺陷，不以缩小测试范围宣称全仓全绿。
+本轮原始输出位于 C:\MaiWorkspace\audits\claw-20261216，包括 replay-tests-release.txt、baseline-tests-release.txt、mailife-release.txt、forward-release.txt、idle-release.txt。启动器测试还验证正常退出后连续启动可重新取得文件锁。53 个 Python 文件的 AST、TOML 解析与 git diff --check 均通过。Warnings 涉及 pytest 兼容和既有 Pydantic 属性弃用，未影响结果。
 
-根目录 warnings 涉及 anyio 的 pytest 兼容弃用和既有 Pydantic 属性弃用。旧插件 runner 为 mai-life 提供原历史包名 `mailife`，并允许 Windows asyncio 内部所需的标准库 loopback socketpair，原业务网络禁用 fixture 保持生效。pytest-asyncio 1.5.0 安装在 C 盘专用测试依赖目录，未全局替换 Python 包。
+上轮另跑旧 Dashboard 得到 3415 passed、165 failed、22 skipped，247 个文件中 35 个失败。问题涉及 fixture、配置 mock、i18n 和 DOM。没有在封存基线逐项对照，不能断言全是基线缺陷。本轮按用户“不管旧 bot”的指示未修复旧 Dashboard，也未再次运行该前端套件。因此不能把 Python 全绿扩展为全仓所有语言套件全绿。
 
 ### 十类故障回放映射
 
@@ -44,108 +42,103 @@ Dashboard 执行约 1029.71 秒。典型失败涉及 fixture 缺少 `model_type`
 
 `incidents.json` 根据故障编号和既有审计摘录重建，是最小脱敏夹具，不是完整原始 WeFlow 报文。它验证新链路的不变量，不能作为重新完成旧系统真实运行日志取证的证明。Gemini 分享页未能读取，本次依据用户逐项规范、仓库与提供的附件实施。
 
+
 ## 最终真实 preflight
 
-原始输出保存在 `output/claw/preflight-20261216-final.json`，stderr 单独保留。PowerShell 重定向产物可能为 UTF-16。
+原始控制台记录在 C:\MaiWorkspace\audits\claw-20261216\preflight-release-console.txt。机器可读结果为 data/claw/preflight-latest.json，原子替换保存。部分 PowerShell 控制台转储为 UTF-16，JSON 本身为 UTF-8。
 
 |检查|结果|证据范围|
 |---|---|---|
-|configuration|PASS|独立配置成功解析|
-|SELF.md|PASS|人格文件可读|
-|SQLite|PASS|独立 schema v2|
-|persistent_workspace|PASS|`C:\MaiWorkspace` 可访问|
-|Chrome|PASS|专用 profile 路径与权限，没有启动浏览器|
-|Playwright|PASS|依赖可用|
-|ACP_adapter|PASS|已安装可执行入口|
-|ACP_auth|PASS|选中 provider 的本地凭据存在|
-|ACP_handshake|PASS|真实 initialize 握手|
-|ACP_session|PASS|真实空 session/new，没有发送工程 prompt|
-|Embedding_A_memorix|PASS|真实 Embedding API 与独立原生向量存储|
-|LLM_decision|PASS|真实 Arbiter JSON 契约，合成输入|
-|LLM_renderer|PASS|真实 L4 JSON 与 grounding 校验，输出不发送|
-|self_identity|PASS|自身账号配置存在，未输出账号|
-|L1_allowlist_wechat|PASS|微信白名单校验，标识脱敏|
-|L1_wechat|PASS|WeFlow 鉴权 SSE 响应头，不消费群消息|
-|L1_allowlist_qq|PASS|QQ 白名单校验，标识脱敏|
-|L1_qq|FAIL|ConnectError，NapCat HTTP 13010 / WS 13011 未监听|
-|runtime_exclusion|BLOCKED|现有 `main.py`，检查时 PID 12340|
-|sender_port|BLOCKED|发送端口 9999 被占用，没有启动新 sender|
-|CDP_port|PASS|专用端口 19222 可用|
+|configuration|PASS|Claw v2 independent configuration loaded|
+|SELF.md|PASS|personality file readable|
+|state_disk_space|PASS|462 MiB free, minimum 64 MiB|
+|SQLite|PASS|independent schema v2|
+|persistent_workspace|PASS|C:\MaiWorkspace|
+|Chrome|PASS|dedicated profile, browser is not launched|
+|Playwright|PASS||
+|ACP_adapter|PASS|installed executable and entrypoint|
+|ACP_auth|PASS|credential presence from local selected provider, no engineering turn|
+|ACP_handshake|PASS|ACP initialize|
+|ACP_session|PASS|empty engineering session, no prompt or job executed|
+|Embedding_A_memorix|PASS|real API probe and native dedicated vector store|
+|LLM_decision|PASS|real Arbiter JSON contract, synthetic input|
+|LLM_renderer|PASS|real renderer JSON and grounding checks, output never sent|
+|legacy_data_isolation|PASS|dedicated memory namespace and expression source|
+|self_identity|PASS|configured bot identities present|
+|L1_allowlist_wechat|PASS|allowlist checked, identifiers redacted|
+|L1_wechat|PASS|authenticated SSE headers, no messages consumed|
+|L1_allowlist_qq|PASS|allowlist checked, identifiers redacted|
+|L1_qq|FAIL|ConnectError|
+|L1_qq_websocket|FAIL|ClientConnectorError|
+|runtime_exclusion|PASS|[]|
+|sender_port|PASS|sender bind availability, no sender started|
+|CDP_port|PASS|dedicated Chrome CDP port|
 
-自检会调用真实模型和 Embedding API、检查依赖并准备独立状态，不是完全离线或完全无写入模式。它不执行群聊发送、桌面操作、浏览器启动或工程 turn。运行 `--simulate` 才采用隔离离线替身。
+自检会调用真实模型和 Embedding API、创建独立状态表、准备工作区，并产生标记 origin=preflight 的审计事件。它不发送群聊消息，不启动浏览器或桌面任务，不执行工程 turn。QQ WebSocket 探针只鉴权握手后断开，不消费消息帧。
 
-## 真实组件探针
+## 真实组件与自主配置选择
 
-### 模型与 Embedding 选择
+decision 和 renderer 当前均设为 wechat_nvidia_nemotron_3_5_super_vl_free，两层可独立配置，timeout 45 秒。这是上轮根据真实探针稳定性作出的自主选择，未修改旧模型源文件。Embedding 使用 free_nemotron_text_embed_1024，固定 1024 维。原 OVH BGE 探针出现 429，没有跨空间静默 fallback。免费服务后续仍可能限流，当前成功不保证持续可用。
 
-旧 planner/replyer 路由曾遇到 HTTP 429、空输出与连接超时。修复新 ModelGateway 漏传 `extra_params.reasoning.enabled=false`，加入 provider 最小间隔、有界瞬态重试，并增加回归测试。日志仅记录 HTTP 状态和异常类型，不记录密钥、响应正文与完整 Prompt。
+上轮保留在 output/claw 的真实组件证据包括 real-model-smoke-final.json、real-memory-smoke.json、real-appcontainer-smoke.json 和 source-health.json。它们分别覆盖孵化双调用和 L4 JSON、记忆写入重开召回、自身身份与 AppContainer 文件产物验收。信源探针获取 10 条素材，bili 与 it_news 当次失败已保留。视频配置为空，字幕和热评只有替身契约测试。
 
-真实业务探针最终通过。NVIDIA 模型分别完成发散 5.699 秒、收敛 6.078 秒、L4 渲染 1.054 秒，生成 restricted_python 微实验与两条验收条件，表达输出通过 Schema。探针没有启动 executor，没有发送消息。详见 `output/claw/real-model-smoke-final.json`。
+ACP 2.16.0 在 C:\MaiWorkspace\tools\claw-acp，隔离 CODEX_HOME 在 C:\MaiWorkspace\.claw\codex-home。真实 initialize 与空 session/new 通过，没有执行真实工程 turn。Chrome 与 profile 权限通过，没有启动浏览器验证真实登录保持。
 
-基于该实测，自主将新独立配置的 decision 与 renderer 都明确设为 `wechat_nvidia_nemotron_3_5_super_vl_free`，超时 45 秒。两个层的配置键仍可独立调整，旧模型配置未修改。探针 JSON 中的 `production_config_changed=false` 描述当次探针的执行行为，后续才作上述独立配置选择。
+## 最新完整离线演练
 
-Embedding 使用已有 `free_nemotron_text_embed_1024`，固定 1024 维。原 OVH BGE 来源持续 429，没有跨向量空间静默 fallback。免费 API 可用性仍有波动，当前探针通过不能保证后续请求一定成功。
+使用 src.claw.simulation.simulate，输出目录为 C:\MaiWorkspace\audits\claw-20261216\simulation-final。结果见 result.json，控制台见同级 simulation-release-console.txt。
 
-### 存储、执行与信源
-
-- `real-memory-smoke.json` 记录真实 Embedding 与原生 A_memorix 的写入、关闭、重开、召回往返，保留 self 身份。使用临时 namespace，未写生产群聊记录。
-- `real-appcontainer-smoke.json` 记录真实 Windows AppContainer 微实验，输出 42，生成 sample.csv，并通过独立文件 Verifier，证据一条。临时目录已清理，未发送消息。
-- `source-health.json` 记录只读热榜/RSS 获取 10 条素材，来源为 hot-topics 与 RSS。bili 和 it_news 本次 RuntimeError，已显式保留失败。视频配置默认为空，字幕热评仅做契约替身测试，没有真实视频抓取验收。
-- ACP 2.16.0 位于 `C:\MaiWorkspace\tools\claw-acp`，隔离 CODEX_HOME 位于 `C:\MaiWorkspace\.claw\codex-home`。custom provider 握手与空 session 通过，没有执行真实工程 turn，也没有完整测试 ChatGPT 登录认证模式。
-
-## 完整离线端到端演练
-
-执行 `python -B claw_main.py --simulate`。最终演练数据库位于 `output/claw/simulation-1797367780/claw_state.db`，摘要保存在 `output/claw/simulation-final.json`。
-
-|环节|最终结果|
+|环节|结果|
 |---|---|
-|合成群聊刺激|10 条外部合成消息，结构化作者身份|
-|闲逛素材与孵化|确定性热榜素材，独立发散/收敛调用|
-|任务派发|一个微实验，产物写入隔离演练工作区|
-|独立验收|真实文件 Verifier 通过|
-|终态与吸收|terminal_status=COMPLETED，status=ABSORBED，absorbed_at 有值|
-|社交意图与表达|Arbiter 选择分享，L4 渲染，shared_at 有值|
-|出站|1 次模拟发送，0 条真实群聊消息|
-|outbox|待消费 0 条|
-|Dreaming|完成 1 次|
-|模型调用|7 次离线替身调用|
-|只读周报|生成 10 条脱敏片段、参与率、沉默比、兴趣、记忆与漂移统计|
+|群聊刺激|10 条外部合成消息，作者结构化|
+|闲逛与灵感碰撞|替身热榜素材，发散与收敛独立调用|
+|派发与验收|1 个微实验，独立文件 Verifier 通过|
+|任务闭环|terminal_status=COMPLETED，status=ABSORBED|
+|分享|SocialIntent 经 L4 渲染，模拟发送 1 次|
+|真实消息|0 条|
+|Outbox 待消费|0 条|
+|Dreaming|1 次|
+|离线模型调用|7 次|
+|周报|生成，合成样本已标记|
 
-此闭环使用真实 SQLite、原生 A_memorix 与文件 Verifier，LLM、transport 和 executor 使用确定性离线替身。不能把这次闭环称为真实生产端到端验收。
+真实 SQLite、原生 A_memorix 与文件验收参与此演练。LLM、transport 和 executor 采用确定性替身。不能称为真实群聊端到端验收。版本化样本见 WEEKLY_AUDIT_SAMPLE.md，参与率 9.1%、沉默比 33.3% 仅用于说明统计功能。
 
-周报 CLI 已对该数据库单独运行，源数据库 SHA256 前后不变。版本化样本见 [WEEKLY_AUDIT_SAMPLE.md](WEEKLY_AUDIT_SAMPLE.md)，明确标记“离线合成演练样本”。样本参与率 9.1%、决策沉默比 33.3%、Embedding 探针 17 次且无异常，仅用于说明统计能力，不能推断真实群聊效果。
+## 旧数据备份与新库状态
+
+停机后备份目录为 C:\MaiWorkspace\backups\wechatbot-pre-claw-20261216-stopped。20 个 SQLite 备份逐个 integrity_check=ok，另有 legacy-config-and-prompts.zip 与 legacy-memorix-native.zip，共 565346392 字节。manifest.json 包含文件路径、大小与 SHA256。配置 ZIP 含密钥，仅本机保存，禁止提交远端。各 SQLite 独立一致，整个 native ZIP 不宣称跨文件全局原子。
+
+旧 MaiBot.db、旧 slang/style/behavior、fun/life 和旧 A_memorix 原件未删除。Claw 仅使用 data/claw_state.db、data/a-memorix/claw-v2 与 data/claw/expressions.sqlite3。表达来源不再指向旧库，缺少独立来源时清空缓存，不导入旧学习表达。
+
+当前生产 Claw 库 messages、tasks、expressions、memory_writes 均为 0，独立记忆没有群聊段落。只读生产周报保存在 C:\MaiWorkspace\audits\claw-20261216\production-weekly-audit-release.md。它明确显示无真实样本，排除了自检与首次 runtime_start 前未标记的历史事件，没有补造十条互动。
+
+## 审计范围与隐私
+
+结构化审计涵盖唤醒发布/认领/过期/完成、决策、任务创建与转换、结果吸收、社交意图和发送、记忆写入、Embedding 与 Dreaming。任务与 outbox 审计随状态事务提交，幂等写入不重复记账。request_id 关联实际 LLM 输入与请求结果。
+
+本轮为后续取证自主开启 audit.capture_prompts。最多保存 40000 字符输入及完整输入 SHA256、截断标识和字符数。状态库可能含敏感聊天，应限制访问。设置为 false 后停止保存新输入正文，历史数据仍保留。provider 响应原文、鉴权 header 和密钥不主动写入审计。周报 SQL 读取前剔除 Prompt 正文，并按已知身份与标识脱敏，公开前仍需人工检查正文隐私。
+
+logs/claw/runtime.log 与 launcher.log 分开写入，避免 Windows 跨进程轮转冲突。各自每文件 2 MiB、3 个备份，单组约 8 MiB，两组约 16 MiB。data/claw_state.db 尚无自动保留期限，完整审计会增长。D 盘约余 462 MiB，低于 512 MiB 告警，低于 64 MiB 阻断启动。本轮没有自动删除用户候选文件。
 
 ## 尚未验证与工程边界
 
-1. 真实 Chrome 登录保持、书签、CDP 页面操作、截图与桌面完整任务尚未实测，开发期间没有启动生产浏览器或操作生产桌面。
-2. 真实 ACP 工程 turn、故障跨进程恢复在生产模型侧尚未全链实测，恢复逻辑有离线回归。
-3. Verifier 的 Python 测试命令运行于宿主子进程，不具备 OS 沙箱隔离。浏览器公网 DNS 检查仍有 DNS rebinding 余地。
-4. L4 的事实与时态门控包含自然语言正则，不能证明任意语义陈述为真。Incubator 空泛目标拒绝和目标去重也有启发式边界。
-5. 原生 A_memorix 复用其 metadata/vector 层，未迁入旧高层关系图等全部能力，并存在私有 `_generate_id` 方法耦合。旧脏记忆未自动迁移。
-6. 旧 Dashboard 未接管新 Claw，不能从旧 UI 控制新运行时。其额外测试失败已经列出。
-7. 被 Git 忽略的生产数据库、日志、凭据与会话未归档到 Git。运行产物与本机依赖未推送。
+1. 真实微信/QQ 发送、实际群聊风格、沉默质量与数日自主行为没有实战样本。
+2. Chrome 登录保持、书签和桌面完整任务未实测。ACP 真实工程 turn 与生产故障跨进程恢复未全链实测。
+3. Verifier 的 pytest/unittest 子进程在宿主运行，不具备 OS 沙箱隔离。浏览器公网检查仍有 DNS rebinding 余地。
+4. L4 事实与时态门控、Incubator 空泛目标拒绝、目标去重包含启发式，不能证明任意业务语义正确。
+5. A_memorix 复用 metadata/vector 层，仍有私有方法耦合，没有迁入旧高层图能力和旧脏记忆。
+6. 旧 Dashboard 不控制 Claw，额外旧前端套件有未修复失败。
+7. 原 Gemini 分享页未成功读取，实现依据用户逐项规范、仓库和已提供附件。
+8. D 盘空间偏低、API 限流及 QQ 登录均影响持续运行。文件盘点清单供用户决定，尚未清理。
 
-## 复跑命令
-
-以下三组 Python 测试和模拟命令不需要真实群聊发送。
+## 复跑与启动
 
 ```powershell
 Set-Location 'D:\Wechat Bot'
-python -B -m pytest tests -q
-python -B -m pytest tests/claw_replay -q
-python -B scripts/claw_legacy_regression.py mailife
-python -B scripts/claw_legacy_regression.py forward
-python -B scripts/claw_legacy_regression.py idle
-python -B claw_main.py --simulate
-python -B scripts/claw_weekly_audit.py --database output/claw/simulation-1797367780/claw_state.db --days 7 --output output/claw/weekly-cli-sample.md
+python -m pytest tests -q
+python -m pytest tests/claw_replay -q
+python claw_main.py --simulate
+python claw_main.py --preflight
+python scripts/claw_weekly_audit.py --database data/claw_state.db --days 7 --output C:\MaiWorkspace\audits\claw-weekly-audit.md
 ```
 
-重新演练会产生新的独立目录。检查其 JSON 中的 state_db，再把周报命令的数据库路径换成对应目录。
-
-真实外部自检命令如下，不发送群聊消息，但会调用 API 并准备独立存储。
-
-```powershell
-python -B claw_main.py --preflight
-```
-
-生产切换步骤见 [README.md](README.md)。需要操作人员正常退出旧入口并准备 NapCat 后重新自检。只有全部必需检查 PASS 且退出码 0，才能进入正式运行。
+正式启动使用原 start.bat。它自动准备配置中的适配器，完整自检通过后才进入新 runtime。QQ 若要求重新登录，使用原有 NapCat 登录界面完成。此次没有执行正式启动。
