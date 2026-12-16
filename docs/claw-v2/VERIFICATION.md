@@ -1,6 +1,6 @@
 # Claw v2 验证记录
 
-验证日期为 2026 年 12 月 16 日，环境为 Windows、Python 3.13，目录为 D:\Wechat Bot。本文记录分阶段检查结果，文末“微信单平台启动复核”为最新交付结论。已按用户授权停止旧 main.py 进程 PID 12340，未重启。未启动 Claw 生产循环，未启动 NapCat，未向真实微信群或 QQ 群发送消息，未操作生产微信桌面。
+验证日期为 2026 年 12 月 16 日，环境为 Windows、Python 3.13，目录为 D:\Wechat Bot。本文记录分阶段检查结果，文末“sendhook 与插件启动补充复核”为最新交付结论。已按用户授权停止旧 main.py 进程 PID 12340，未重启。未启动 Claw 生产循环，未启动 NapCat，未向真实微信群或 QQ 群发送消息，未操作生产微信桌面。
 
 ## 前轮交付结论（历史记录，最新结果见文末）
 
@@ -190,3 +190,20 @@ python scripts/claw_weekly_audit.py --database data/claw_state.db --days 7 --out
 启动依赖、配置、离线生命周期和核心故障不变量已通过。理论上可通过原 start.bat 启动当前微信单平台系统，并执行统一仲裁、异步任务、独立验收、记忆写入与可选择沉默的表达流程。没有保证实际模型每次选择均符合预期。微信 UI sender 仍按名称搜索，会话目录校验不能证明最终桌面窗口选对。真实投递、Chrome 登录保持、ACP 真实工程 turn、连续数日的群聊自然程度/自主规划与 API 限流恢复尚未实战验证。
 
 保持微信已登录、桌面解锁且运行账号权限一致后，双击根目录 start.bat 即可。启动器会重新自检，当外部服务、限流或权限检查失败时退出，不开启发送循环。不需要另开旧 main.py、NapCat 或手动启动 Chrome。停止时在启动窗口按 Ctrl+C。当前保留规划 45 分钟、闲聊候选 20 分钟、闲逛 30 分钟、每日主动分享上限 3 次以及 00:00–08:00 安静时段，短时间沉默属于允许行为。
+
+## sendhook 与插件启动补充复核
+
+本轮针对用户指出的回切失效及业务插件缺失复核，已确认两者真实存在。L1Adapters.start 原先强制关闭空闲回切并覆盖 sender 子配置，现已改为深拷贝保留本机完整配置。此前关于 start.bat 能完整拉起所有原业务的表述撤回，新入口未加载 30 个顶层命令插件与 8 个自动插件，MC 监控、fx 后台等仍然缺失。本轮没有移植这些插件，也没有恢复旧 Dispatcher 或旧主脑。
+
+|验证范围|本轮结果|
+|---|---|
+|sendhook、operations、background_send_queue 定向回归|42 passed，1 warning|
+|python -m pytest tests -q|326 passed，3 warnings|
+|python -m pytest tests/claw_replay -q|121 passed，1 warning，已包含于 326 项|
+|生产 UI 回切|未实测，替身 sender 与 HTTP server 隔离真实桌面|
+|真实 preflight|本轮未重跑|
+|旧业务插件恢复|未实现，已完成库存与依赖核查|
+
+本轮发现已有 Claw PID 21796 与 WeFlow PID 14720，均未被本轮测试启动、停止或重启。文件修复需要在下一次正常进程重启后生效，当前运行中的旧代码不能算已修复。本轮没有发送真实群聊消息或操作生产微信桌面。
+
+测试证据位于 `C:\MaiWorkspace\audits\claw-20261216`，文件名为 `sendhook-all-tests.txt` 与 `sendhook-replay-tests.txt`。详见 SENDHOOK_AND_PLUGIN_STARTUP_20261216.md。

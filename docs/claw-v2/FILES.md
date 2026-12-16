@@ -1,6 +1,6 @@
 # 完整改动文件清单
 
-相对于封存基线 857b59a18fd66d0ead7b4b9988ba16e511888169 共 75 个版本化文件。包含新架构、一键启动、数据隔离、微信身份与路由修复以及九份官方行为恢复。生产数据库、原始日志、凭据与本机依赖未加入 Git。
+相对于封存基线 857b59a18fd66d0ead7b4b9988ba16e511888169 共 77 个版本化文件。包含新架构、一键启动、数据隔离、微信身份与路由修复以及九份官方行为恢复。生产数据库、原始日志、凭据与本机依赖未加入 Git。
 
 |文件|用途|
 |---|---|
@@ -10,6 +10,7 @@
 |`core/__init__.py`|修复根目录 core 命名空间与测试导入兼容|
 |`core/worker.py`|旧收发链复用共享自身回显分类|
 |`docs/claw-v2/CLEANUP_INVENTORY_20261216.md`|全 D 盘及仓库脚本、临时目录候选清单，供用户决定删除|
+|`docs/claw-v2/SENDHOOK_AND_PLUGIN_STARTUP_20261216.md`|sendhook 配置覆盖回归、插件遗漏库存与交付范围更正|
 |`docs/claw-v2/FILES.md`|本次完整版本化改动清单|
 |`docs/claw-v2/README.md`|架构、备份、原 start.bat 实战启动与限制说明|
 |`docs/claw-v2/VERIFICATION.md`|最终验证结果、外部阻断与重跑命令|
@@ -75,6 +76,7 @@
 |`tests/claw_replay/incidents.json`|按故障编号和审计摘录重建的最小脱敏夹具|
 |`tests/claw_replay/test_incidents.py`|十类故障回放及记忆、幂等和离线闭环测试|
 |`tests/claw_replay/test_official_style.py`|九份官方恢复内容 SHA256 固定版本回归|
+|`tests/claw_replay/test_sendhook_idle.py`|真实队列与替身桌面验证发送后串行回切、配置优先级和显式停用|
 |`tests/claw_replay/test_operations.py`|一键启动、微信单平台/禁用门控、批处理与运行生命周期、QQ 握手、表达隔离、审计隐私与幂等回归|
 |`tests/claw_replay/test_recovery_and_transport.py`|恢复、真实适配契约替身、隔离和网关回归|
 |`tests/claw_replay/test_wechat_identity.py`|微信协议方向、引用、作者、路由、自称与审计回归|
