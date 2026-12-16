@@ -321,14 +321,27 @@ def test_wechat_only_cold_adapter_preparation(monkeypatch):
     assert started == [owned]
 
 
-def test_adapter_starts_only_wechat_listener(tmp_path, monkeypatch):
+@pytest.mark.parametrize('sender_settings', [
+    {'current_wechat': 'idle-test', 'auto_restore_idle': True},
+    {'current_wechat': 'idle-test', 'auto_restore_idle': False},
+    {'current_wechat': 'idle-test', 'auto_restore_idle': False,
+     'wechat_sender': {'auto_restore_idle': True, 'custom_setting': ['keep']}},
+    {'current_wechat': 'idle-test', 'auto_restore_idle': True,
+     'wechat_sender': {'auto_restore_idle': False, 'custom_setting': ['keep']}},
+    {'wechat_sender': {'current_wx_account': 'idle-test', 'restore_idle_account': True}},
+])
+def test_adapter_starts_only_wechat_listener(tmp_path, monkeypatch, sender_settings):
     from core.wechat_sender import wechat_hook_server
     from src.claw.l1.adapters import L1Adapters
     async def run():
         store = StateStore(tmp_path / 'state.db')
-        adapters = L1Adapters(ClawConfig.load(root=ROOT), store, None)
+        base = ClawConfig.load(root=ROOT)
+        config = ClawConfig(base.root, base.values, copy.deepcopy(sender_settings))
+        adapters = L1Adapters(config, store, None)
         started = asyncio.Event()
+        received = []
         def fake_server(**kwargs):
+            received.append(kwargs['config'])
             kwargs['startup_state']['bound'] = True
             kwargs['ready_event'].set()
         async def listener():
@@ -344,6 +357,12 @@ def test_adapter_starts_only_wechat_listener(tmp_path, monkeypatch):
             await adapters.start()
             await asyncio.wait_for(started.wait(), 2)
             assert [job.get_name() for job in adapters.jobs] == ['claw.weflow']
+            assert received == [sender_settings]
+            assert received[0] is not config.local
+            if 'wechat_sender' in config.local:
+                assert received[0]['wechat_sender'] is not config.local['wechat_sender']
+                received[0]['wechat_sender']['server_mutation'] = True
+            assert config.local == sender_settings
         finally:
             await adapters.close()
             store.close()

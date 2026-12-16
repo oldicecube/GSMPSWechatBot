@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import threading
@@ -191,8 +192,9 @@ class L1Adapters:
         if settings.get('wechat_enabled'):
             from core.wechat_sender.wechat_hook_server import run_server
             ready, startup = threading.Event(), {}
-            sender_config = {**self.config.local, 'auto_restore_idle': False,
-                             'wechat_sender': {'auto_restore_idle': False}}
+            # Preserve sender settings and their historical nested/root precedence.
+            # The server owns idle restoration on the serialized UI queue.
+            sender_config = copy.deepcopy(self.config.local)
             self.hook_thread = threading.Thread(target=run_server, kwargs={
                 'host': settings['send_host'], 'port': settings['send_port'], 'config': sender_config,
                 'ready_event': ready, 'startup_state': startup}, name='claw.send-queue', daemon=True)
