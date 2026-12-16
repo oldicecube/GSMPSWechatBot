@@ -4,9 +4,11 @@
 
 ## 当前交付状态
 
-独立入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 进程已按用户授权停止，PID 12340，端口 9999 已释放。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。WeFlow 在线，NapCat HTTP/WS 当前未启动。最新真实 preflight 为 24 项，22 PASS、NapCat HTTP/WS 两项 FAIL，退出码 2，因此当前仍被正确阻止进入实战循环。
+独立入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 进程已按用户授权停止，PID 12340，端口 9999 已释放。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。WeFlow 在线，NapCat HTTP/WS 当前未启动。最新真实 preflight 为 25 项，23 PASS、NapCat HTTP/WS 两项 FAIL，退出码 2，因此当前仍被正确阻止进入实战循环。
 
 双击仓库根目录 `start.bat` 会经 `scripts/claw_launch.py` 启动 Claw。Launcher 先执行进程与端口互斥检查，复用或准备配置中的 WeFlow/NapCat，再运行完整 preflight。NapCat 需要 QQ 登录后 API 才能就绪。全项通过后才进入运行时。无需切换旧入口或设置旧 runtime 环境变量。
+
+本轮完成微信 rawContent 引用分离、协议方向与作者校验、可信自称同步和每次出站前的唯一会话映射检查。微信 UI sender 仍按名称搜索，最终窗口群 ID 没有实测核验。九份表达/黑话相关文件已恢复到原始引入的官方 MaiBot 1.3.15。五项授权临时文件已备份并移出 D 盘，nginx 保留。本轮未启动生产循环。详见 [本轮取证与恢复报告](WECHAT_IDENTITY_AND_OFFICIAL_RESTORE_20261216.md)。
 
 详细结果见 [VERIFICATION.md](VERIFICATION.md)，改动清单见 [FILES.md](FILES.md)，D 盘候选清单见 [CLEANUP_INVENTORY_20261216.md](CLEANUP_INVENTORY_20261216.md)。
 
@@ -27,7 +29,7 @@
 
 ### L1 收发与身份
 
-`src/claw/l1/` 直接接入 WeFlow SSE 与 NapCat OneBot WebSocket，微信出站复用现有发送队列和 HTTP sender，QQ 出站使用 OneBot HTTP。只接受配置白名单内的会话，并从可信入站事件建立出站路由。
+`src/claw/l1/` 直接接入 WeFlow SSE 与 NapCat OneBot WebSocket，微信出站复用现有发送队列和 HTTP sender，QQ 出站使用 OneBot HTTP。只接受配置白名单内的会话，并从可信入站事件建立出站路由。微信每次出站重新读取会话目录，按群 ID 匹配唯一会话并校验展示名称唯一，目录失败或歧义时拒绝发送。过期白名单项在无对应会话时未激活，不影响其他有效路由。该检查无法替代桌面最终目标核验。
 
 微信 SSE 使用 Bearer header，token 不进入查询字符串。自身身份来自明确配置的账号、WeFlow 自身 wxid 与 QQ 自身账号。普通 UI 目标昵称不能充当自身账号。`utils/message_identity.py` 与旧 `core/worker.py` 共用回显分类逻辑。
 
@@ -115,7 +117,7 @@ python claw_main.py --preflight
 
 完整通过后再双击 `start.bat`。日常无需直接运行旧 `main.py`。停止新运行时在启动窗口按 Ctrl+C。旧配置和旧状态已备份，未删除。
 
-日志与审计见下方体检命令。Prompt 审计默认开启，状态库中会保存截断至 40000 字符的完整输入，可能包含聊天隐私。若不需要逐字取证，可在 `config/claw_config.toml` 将 `[audit].capture_prompts` 设为 false，只保留 SHA256、字符数、请求结果和时间戳。运行时与 launcher 分文件轮转，各约 8 MiB，两组约 16 MiB，SQLite 审计库目前没有自动保留期限，持续使用会增长。D 盘空间约 462 MiB，周报和旧数据备份置于 C 盘。
+日志与审计见下方体检命令。Prompt 审计默认开启，状态库中会保存截断至 40000 字符的完整输入，可能包含聊天隐私。若不需要逐字取证，可在 `config/claw_config.toml` 将 `[audit].capture_prompts` 设为 false，只保留 SHA256、字符数、请求结果和时间戳。运行时与 launcher 分文件轮转，各约 8 MiB，两组约 16 MiB，SQLite 审计库目前没有自动保留期限，持续使用会增长。五项授权候选移出后 D 盘空间约 1.28 GiB，周报和旧数据备份置于 C 盘。
 
 ## 日常只读体检
 

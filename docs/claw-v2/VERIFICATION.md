@@ -4,7 +4,7 @@
 
 ## 交付结论
 
-新架构代码、独立配置、一键启动、审计增强和离线闭环已经通过本轮 Python 回归。真实 preflight 共 24 项，22 PASS、2 FAIL，退出码 2，ready=false。失败项为 NapCat HTTP 13010 和 WebSocket 13011 未监听。WeFlow 鉴权、真实模型、Embedding、原生独立记忆、ACP 空 session 和持久工作区检查通过。当前仍不能宣称本机实战前置条件全满足。
+新架构代码、独立配置、一键启动、审计增强和离线闭环已经通过本轮 Python 回归。真实 preflight 共 25 项，23 PASS、2 FAIL，退出码 2，ready=false。失败项为 NapCat HTTP 13010 和 WebSocket 13011 未监听。WeFlow 鉴权、真实模型、Embedding、原生独立记忆、ACP 空 session 和持久工作区检查通过。当前仍不能宣称本机实战前置条件全满足。
 
 start.bat 会准备配置中的 L1 服务，再由 claw_main.py 执行完整 preflight。NapCat 自动启动后可能需要 QQ 登录，服务健康后才能进入业务循环。此次只对启动器执行 mock 验证，没有双击 start.bat 或运行新生产循环。
 
@@ -12,14 +12,14 @@ start.bat 会准备配置中的 L1 服务，再由 claw_main.py 执行完整 pre
 
 |范围|最终结果|说明|
 |---|---|---|
-|python -m pytest tests -q|258 passed，3 warnings|含 Claw 53 项，不重复计数|
-|python -m pytest tests/claw_replay -q|53 passed，1 warning|十类故障与运维回归|
+|python -m pytest tests -q|303 passed，3 warnings|含 Claw 98 项，不重复计数|
+|python -m pytest tests/claw_replay -q|98 passed，1 warning|十类故障、微信协议身份、官方恢复与运维回归|
 |旧 mai-life 独立基准|309 passed，1 warning|claw_legacy_regression.py mailife|
 |旧 forward_messages_auto 独立基准|92 passed，1 warning|claw_legacy_regression.py forward|
 |旧 idle_proactive_chat 独立基准|22 passed，1 warning|claw_legacy_regression.py idle|
 |本轮离线端到端|通过|真实 SQLite / A_memorix / 文件验收，模型、执行器和发送为替身|
 
-本轮原始输出位于 C:\MaiWorkspace\audits\claw-20261216，包括 replay-tests-release.txt、baseline-tests-release.txt、mailife-release.txt、forward-release.txt、idle-release.txt。启动器测试还验证正常退出后连续启动可重新取得文件锁。53 个 Python 文件的 AST、TOML 解析与 git diff --check 均通过。Warnings 涉及 pytest 兼容和既有 Pydantic 属性弃用，未影响结果。
+最终微信与官方恢复验证见 final-replay-wechat-official.txt、final-all-tests-wechat-official.txt 与 final-preflight-wechat-official.txt，均位于 C:\MaiWorkspace\audits\claw-20261216。上述旧插件独立基准为上轮留档结果，本轮未重跑。启动器测试还验证正常退出后连续启动可重新取得文件锁。相对封存基线的 58 个 Python 文件 AST、Claw TOML 解析与 git diff --check 通过。Warnings 涉及 pytest 兼容和既有 Pydantic 属性弃用，未影响结果。
 
 上轮另跑旧 Dashboard 得到 3415 passed、165 failed、22 skipped，247 个文件中 35 个失败。问题涉及 fixture、配置 mock、i18n 和 DOM。没有在封存基线逐项对照，不能断言全是基线缺陷。本轮按用户“不管旧 bot”的指示未修复旧 Dashboard，也未再次运行该前端套件。因此不能把 Python 全绿扩展为全仓所有语言套件全绿。
 
@@ -45,13 +45,13 @@ start.bat 会准备配置中的 L1 服务，再由 claw_main.py 执行完整 pre
 
 ## 最终真实 preflight
 
-原始控制台记录在 C:\MaiWorkspace\audits\claw-20261216\preflight-release-console.txt。机器可读结果为 data/claw/preflight-latest.json，原子替换保存。部分 PowerShell 控制台转储为 UTF-16，JSON 本身为 UTF-8。
+最终控制台记录在 C:\MaiWorkspace\audits\claw-20261216\final-preflight-wechat-official.txt。机器可读结果为 data/claw/preflight-latest.json，原子替换保存。部分 PowerShell 控制台转储为 UTF-16，JSON 本身为 UTF-8。
 
 |检查|结果|证据范围|
 |---|---|---|
 |configuration|PASS|Claw v2 independent configuration loaded|
 |SELF.md|PASS|personality file readable|
-|state_disk_space|PASS|462 MiB free, minimum 64 MiB|
+|state_disk_space|PASS|1309 MiB free, minimum 64 MiB|
 |SQLite|PASS|independent schema v2|
 |persistent_workspace|PASS|C:\MaiWorkspace|
 |Chrome|PASS|dedicated profile, browser is not launched|
@@ -66,6 +66,7 @@ start.bat 会准备配置中的 L1 服务，再由 claw_main.py 执行完整 pre
 |legacy_data_isolation|PASS|dedicated memory namespace and expression source|
 |self_identity|PASS|configured bot identities present|
 |L1_allowlist_wechat|PASS|allowlist checked, identifiers redacted|
+|L1_wechat_routes|PASS|2 active destinations uniquely mapped, 2 historical unmatched entries inactive, fresh validation per send|
 |L1_wechat|PASS|authenticated SSE headers, no messages consumed|
 |L1_allowlist_qq|PASS|allowlist checked, identifiers redacted|
 |L1_qq|FAIL|ConnectError|
@@ -86,7 +87,7 @@ ACP 2.16.0 在 C:\MaiWorkspace\tools\claw-acp，隔离 CODEX_HOME 在 C:\MaiWork
 
 ## 最新完整离线演练
 
-使用 src.claw.simulation.simulate，输出目录为 C:\MaiWorkspace\audits\claw-20261216\simulation-final。结果见 result.json，控制台见同级 simulation-release-console.txt。
+使用 src.claw.simulation.simulate，输出目录为 C:\MaiWorkspace\audits\claw-20261216\simulation-wechat-official-final。结果见 result.json，控制台见同级 simulation-wechat-official-final.txt。
 
 |环节|结果|
 |---|---|
@@ -117,7 +118,7 @@ ACP 2.16.0 在 C:\MaiWorkspace\tools\claw-acp，隔离 CODEX_HOME 在 C:\MaiWork
 
 本轮为后续取证自主开启 audit.capture_prompts。最多保存 40000 字符输入及完整输入 SHA256、截断标识和字符数。状态库可能含敏感聊天，应限制访问。设置为 false 后停止保存新输入正文，历史数据仍保留。provider 响应原文、鉴权 header 和密钥不主动写入审计。周报 SQL 读取前剔除 Prompt 正文，并按已知身份与标识脱敏，公开前仍需人工检查正文隐私。
 
-logs/claw/runtime.log 与 launcher.log 分开写入，避免 Windows 跨进程轮转冲突。各自每文件 2 MiB、3 个备份，单组约 8 MiB，两组约 16 MiB。data/claw_state.db 尚无自动保留期限，完整审计会增长。D 盘约余 462 MiB，低于 512 MiB 告警，低于 64 MiB 阻断启动。本轮没有自动删除用户候选文件。
+logs/claw/runtime.log 与 launcher.log 分开写入，避免 Windows 跨进程轮转冲突。各自每文件 2 MiB、3 个备份，单组约 8 MiB，两组约 16 MiB。data/claw_state.db 尚无自动保留期限，完整审计会增长。D 盘当前约余 1.28 GiB。低于 512 MiB 告警，低于 64 MiB 阻断启动。已按用户授权将五项临时文件移出 D 盘，备份全部核对，nginx 未动。自动审批拒绝递归删除后采用可逆移动，C 盘同时保留完整核对备份和移出的原件。
 
 ## 尚未验证与工程边界
 
@@ -128,7 +129,12 @@ logs/claw/runtime.log 与 launcher.log 分开写入，避免 Windows 跨进程�
 5. A_memorix 复用 metadata/vector 层，仍有私有方法耦合，没有迁入旧高层图能力和旧脏记忆。
 6. 旧 Dashboard 不控制 Claw，额外旧前端套件有未修复失败。
 7. 原 Gemini 分享页未成功读取，实现依据用户逐项规范、仓库和已提供附件。
-8. D 盘空间偏低、API 限流及 QQ 登录均影响持续运行。文件盘点清单供用户决定，尚未清理。
+8. D 盘剩余约 1.28 GiB，API 限流及 QQ 登录均影响持续运行。五项已授权候选已清理出 D 盘，其他盘点项保留。
+9. 微信出站已加会话目录唯一映射校验，桌面 sender 仍按名称搜索首项，尚无最终窗口群 ID 核验。
+
+## 本轮微信与官方恢复补充
+
+详见 [微信身份取证与官方恢复报告](WECHAT_IDENTITY_AND_OFFICIAL_RESTORE_20261216.md)。恢复九份文件以官方 MaiBot 1.3.15 的 baf2bc02e723078d108fafbb3353f69c8929f2bc 为准，没有升级全仓或回接旧主循环。真实只读样本的 39 条自身消息均匹配现有身份，确认的缺陷是 content 丢失引用结构，已改为优先 rawContent。身份依据、拒收和路由校验计数已加入只读周报。最初一次 Embedding 探针失败后，单独复核与最终完整 preflight 通过，仍需关注服务瞬时失败。
 
 ## 复跑与启动
 
