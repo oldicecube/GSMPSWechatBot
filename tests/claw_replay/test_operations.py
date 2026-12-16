@@ -43,6 +43,53 @@ def test_launcher_reuses_online_adapters(monkeypatch):
     assert claw_launch.prepare_adapters(ClawConfig.load(root=ROOT)) is None
 
 
+
+def test_disabled_platforms_cannot_ingest_or_send(tmp_path):
+    async def run():
+        values = copy.deepcopy(ClawConfig.load(root=ROOT).values)
+        values['state_db'] = str(tmp_path / 'state.db')
+        values['l1'].update(wechat_enabled=False, qq_enabled=False)
+        config = ClawConfig(ROOT, values, {})
+        store = StateStore(config.path(values['state_db']))
+        async def forbidden(message):
+            pytest.fail('disabled platform must not deliver an inbound event')
+        from src.claw.l1.adapters import L1Adapters
+        adapter = L1Adapters(config, store, forbidden)
+        with store.transaction() as db:
+            db.executemany('INSERT INTO routes VALUES(?,?,?)', [
+                ('wechat:fixture', 'Fixture', 'wechat'), ('qq:group:12345', '12345', 'qq')])
+        adapter.session = object()
+        try:
+            await adapter.ingest({'sessionId':'Fixture','groupName':'Fixture','senderWxid':'peer',
+                                  'content':'synthetic'}, 'wechat')
+            await adapter.ingest({'group_id':12345}, 'qq')
+            for stream in ('wechat:fixture', 'qq:group:12345'):
+                with pytest.raises(ValueError, match='platform is disabled'):
+                    await adapter.send(stream, 'synthetic', 'synthetic-send')
+            assert len(store.rows("SELECT * FROM audit WHERE kind='l1_platform_disabled'")) == 4
+        finally:
+            adapter.session = None
+            await adapter.close()
+            store.close()
+    asyncio.run(run())
+
+
+def test_wechat_only_launcher_never_starts_napcat(monkeypatch):
+    from scripts import claw_launch
+    config = ClawConfig.load(root=ROOT)
+    assert config.section('l1')['wechat_enabled'] is True
+    assert config.section('l1')['qq_enabled'] is False
+    assert config.section('startup')['napcat_autostart'] is False
+    checked = []
+    def listening(url):
+        checked.append(url)
+        return True
+    monkeypatch.setattr(claw_launch, 'listening', listening)
+    monkeypatch.setattr(claw_launch.subprocess, 'run',
+                        lambda *args, **kwargs: pytest.fail('disabled NapCat must not start'))
+    assert claw_launch.prepare_adapters(config) is None
+    assert checked == [config.section('l1')['weflow_base']]
+
 def test_missing_expression_source_purges_cached_legacy(tmp_path):
     store = StateStore(tmp_path / 'state.db')
     try:

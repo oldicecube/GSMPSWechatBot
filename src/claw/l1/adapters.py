@@ -97,6 +97,9 @@ class L1Adapters:
         return None
 
     async def ingest(self, raw, platform):
+        if platform not in {'wechat', 'qq'} or not self.config.section('l1').get(platform + '_enabled'):
+            self.store.audit('l1_platform_disabled', {'platform': platform, 'direction': 'inbound'})
+            return
         if platform == 'wechat':
             if raw.get('event', 'message.new') != 'message.new':
                 self.store.audit('l1_event_ignored', {'platform': 'wechat', 'event': str(raw.get('event'))[:40]})
@@ -219,7 +222,11 @@ class L1Adapters:
         if not rows:
             raise ValueError('no verified inbound route for social destination')
         route = rows[0]
-        if route['platform'] == 'wechat':
+        platform = route['platform']
+        if platform not in {'wechat', 'qq'} or not self.config.section('l1').get(platform + '_enabled'):
+            self.store.audit('l1_platform_disabled', {'platform': platform, 'direction': 'outbound'})
+            raise ValueError('social destination platform is disabled')
+        if platform == 'wechat':
             settings = self.config.section('l1')
             url = f"http://{settings['send_host']}:{settings['send_port']}/wxSend"
             try:

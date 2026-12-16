@@ -148,3 +148,18 @@ python scripts/claw_weekly_audit.py --database data/claw_state.db --days 7 --out
 ```
 
 正式启动使用原 start.bat。它自动准备配置中的适配器，完整自检通过后才进入新 runtime。QQ 若要求重新登录，使用原有 NapCat 登录界面完成。此次没有执行正式启动。
+
+
+## 2026-12-16 微信单平台启动复核（本节为最新结论）
+
+用户随后要求停用 NapCat。生产配置现为 `wechat_enabled=true`、`qq_enabled=false`、`napcat_autostart=false`。停用了本仓库 `depends-data/napcat` 下的 NapCat 启动进程及配套 QQ 客户端进程，进程号与备份配置保存在 `C:\MaiWorkspace\backups\napcat-disabled-20261216`。未删除 NapCat 文件、安装器或 QQ 数据，也未处理其他 QQ 实例。运行时 L1 增加开关门控，即便数据库中留有旧 QQ/微信路由，停用平台的入站消息会被丢弃，出站会拒绝并审计 `l1_platform_disabled`。
+
+在真实生产配置下执行 `start.bat` 所用适配器准备步骤，WeFlow 冷启动成功并报告 288 个会话；随后运行 `python claw_main.py --preflight`，23 项全部 PASS，退出码 0，`ready=true`。包含真实 WeFlow SSE 鉴权及会话目录、Decision/Renderer LLM API、Embedding 与 A_memorix、ACP 空会话、运行时互斥及端口检查。QQ 项明确为 `disabled by configuration`。本次只运行前置自检，紧接着优雅停止由该探针启动的 WeFlow。没有启动 Claw 主循环、sender、Chrome 或任何工作任务，也没有发送消息。
+
+`start.bat` 本体在隔离临时目录通过 Windows `cmd.exe` 执行，临时 Python 子脚本替代生产 launcher，并分别验证退出码 0 和非零退出、含空格工作目录、UTF-8 环境、退出后周报命令。两种场景均通过。这验证批处理控制流，没有伪称真实业务主循环已实战运行。launcher 的 L1 状态提示、单平台适配器准备和运行时停止清理另由测试覆盖。
+
+本轮新增/收敛的运维回归 `tests/claw_replay/test_operations.py` 覆盖停用平台出入站硬阻断和 NapCat 不启动。该测试文件 11 项通过。全量 `python -m pytest tests -q` 曾执行但失败，报告为 5 failed、305 passed。失败源于测试辅助配置沿用微信/QQ默认禁用值，导致 5 个既有本地 fake transport 测试在停用门控下无法建路由；这些失败尚未在新的完整 replay 结果中确认解决，不能以该次全量结果宣称全套通过。初期 7 个临时隔离启动测试已通过后删除，避免留下重复测试文件。
+
+最新前置检查记录为 `C:\MaiWorkspace\audits\claw-20261216\cold-weflow-preflight.txt`，机器结果为 `data/claw/preflight-latest.json`，批处理隔离证据及针对性测试记录在同一 audit 目录。此前记载“NapCat 未启动导致两个检查失败、不能启动”的 25 项报告反映较早阶段，已由本节的显式 QQ 禁用与 23 项全通过结果取代。
+
+业务运行可行性因此从启动依赖角度通过理论和本机前置验证。实际微信群投递、WeFlow UI 最终目标选择、数日自主人格/规划效果，以及长期 API 限流和审计库增长仍未经过实战验证。不能把 preflight 通过等同于真实群聊行为效果保证。正式启动前保留人工确认群路由的步骤，并在运行后检查 `logs/claw/`、状态库和每周审计报告。

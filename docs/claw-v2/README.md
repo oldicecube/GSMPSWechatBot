@@ -4,9 +4,9 @@
 
 ## 当前交付状态
 
-独立入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 进程已按用户授权停止，PID 12340，端口 9999 已释放。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。WeFlow 在线，NapCat HTTP/WS 当前未启动。最新真实 preflight 为 25 项，23 PASS、NapCat HTTP/WS 两项 FAIL，退出码 2，因此当前仍被正确阻止进入实战循环。
+Claw 新入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 已按用户授权停止。当前配置仅启用微信并停用 QQ/NapCat，仓库 NapCat 与配套 QQ 进程已停止。WeFlow、真实模型、Embedding 与 ACP 空会话的启动前自检通过。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。
 
-双击仓库根目录 `start.bat` 会经 `scripts/claw_launch.py` 启动 Claw。Launcher 先执行进程与端口互斥检查，复用或准备配置中的 WeFlow/NapCat，再运行完整 preflight。NapCat 需要 QQ 登录后 API 才能就绪。全项通过后才进入运行时。无需切换旧入口或设置旧 runtime 环境变量。
+双击仓库根目录 `start.bat` 会经 `scripts/claw_launch.py` 启动 Claw。Launcher 先执行进程与端口互斥检查，按配置复用或准备 WeFlow，再运行完整 preflight。当前 QQ/NapCat 已禁用，不会尝试启动 NapCat。所有已启用前置项通过后才进入运行时。无需切换旧入口或设置旧 runtime 环境变量。
 
 本轮完成微信 rawContent 引用分离、协议方向与作者校验、可信自称同步和每次出站前的唯一会话映射检查。微信 UI sender 仍按名称搜索，最终窗口群 ID 没有实测核验。九份表达/黑话相关文件已恢复到原始引入的官方 MaiBot 1.3.15。五项授权临时文件已备份并移出 D 盘，nginx 保留。本轮未启动生产循环。详见 [本轮取证与恢复报告](WECHAT_IDENTITY_AND_OFFICIAL_RESTORE_20261216.md)。
 
@@ -29,7 +29,7 @@
 
 ### L1 收发与身份
 
-`src/claw/l1/` 直接接入 WeFlow SSE 与 NapCat OneBot WebSocket，微信出站复用现有发送队列和 HTTP sender，QQ 出站使用 OneBot HTTP。只接受配置白名单内的会话，并从可信入站事件建立出站路由。微信每次出站重新读取会话目录，按群 ID 匹配唯一会话并校验展示名称唯一，目录失败或歧义时拒绝发送。过期白名单项在无对应会话时未激活，不影响其他有效路由。该检查无法替代桌面最终目标核验。
+`src/claw/l1/` 支持 WeFlow SSE 与可选的 NapCat OneBot WebSocket，微信出站复用现有发送队列和 HTTP sender，QQ 出站使用 OneBot HTTP。只接受配置白名单内的会话，并从可信入站事件建立出站路由。微信每次出站重新读取会话目录，按群 ID 匹配唯一会话并校验展示名称唯一，目录失败或歧义时拒绝发送。过期白名单项在无对应会话时未激活，不影响其他有效路由。该检查无法替代桌面最终目标核验。
 
 微信 SSE 使用 Bearer header，token 不进入查询字符串。自身身份来自明确配置的账号、WeFlow 自身 wxid 与 QQ 自身账号。普通 UI 目标昵称不能充当自身账号。`utils/message_identity.py` 与旧 `core/worker.py` 共用回显分类逻辑。
 
@@ -107,7 +107,7 @@ npm.cmd install --prefix C:\MaiWorkspace\tools\claw-acp @agentclientprotocol/cod
 
 ## 一键启动与实战前检查
 
-用户双击 `start.bat` 即运行上述 Claw launcher。启动前确认旧入口未运行、QQ 登录正常，并查看启动窗口中的自检结果。Launcher 可按配置调用仓库现有 NapCat 启动脚本，并等待 API。当前此机 NapCat HTTP 与 WS 未监听，启动器会尝试启动服务并等待配置的最长 120 秒。若依然无法就绪，则安全退出，不启动发送循环。不得通过禁用 QQ 检查绕过。
+用户双击 `start.bat` 即运行上述 Claw launcher。启动前确认旧入口未运行，并查看启动窗口中的 L1 平台状态与自检结果。当前仅启用微信，QQ/NapCat 配置为关闭，launcher 不会启动或等待 NapCat。启动前会准备或复用 WeFlow。所有启用的平台与其他前置项通过后才进入发送运行时。
 
 自检使用真实模型、Embedding、WeFlow 和 ACP 空会话探针，并写入独立 Claw 状态与日志，不会消费群聊事件或发送消息。可单独运行下面命令查看自检结果。正式运行要求全部检查通过。
 

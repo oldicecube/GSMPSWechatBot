@@ -87,6 +87,9 @@ def main():
         import shutil
         if shutil.disk_usage(config.path(config.values['state_db']).parent).free < config.section('audit').get('minimum_free_bytes', 64*1024*1024):
             raise RuntimeError('State database drive has insufficient free space. Review the cleanup inventory first.')
+        l1 = config.section('l1')
+        print('[L1] WeChat=' + ('enabled' if l1.get('wechat_enabled') else 'disabled')
+              + ' QQ/NapCat=' + ('enabled' if l1.get('qq_enabled') else 'disabled'), flush=True)
         weflow = prepare_adapters(config)
         print('[START] Claw will run its full preflight before opening any sender. Ctrl+C stops the runtime.', flush=True)
         child = subprocess.Popen([sys.executable, '-u', str(ROOT / 'claw_main.py')], cwd=ROOT)

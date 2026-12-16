@@ -12,7 +12,7 @@ timeout_seconds = 45
 
 [l1]
 wechat_enabled = true
-qq_enabled = true
+qq_enabled = false
 inherit_allowlist = true
 self_ids = []
 wechat_targets = []
@@ -80,7 +80,7 @@ max_optional_expressions = 2
 
 [startup]
 weflow_autostart = true
-napcat_autostart = true
+napcat_autostart = false
 adapter_wait_seconds = 120
 
 [audit]
