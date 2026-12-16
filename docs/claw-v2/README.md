@@ -4,7 +4,7 @@
 
 ## 当前交付状态
 
-Claw 新入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 已按用户授权停止。当前配置仅启用微信并停用 QQ/NapCat，仓库 NapCat 与配套 QQ 进程已停止。WeFlow、真实模型、Embedding 与 ACP 空会话的启动前自检通过。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。
+Claw 新入口、四层执行链、独立 SQLite 与 A_memorix namespace、回放测试和离线模拟闭环已实现。旧 `main.py` 已按用户授权停止。当前配置仅启用微信并停用 QQ/NapCat，仓库 NapCat 与配套 QQ 进程已停止。最终 Python 测试 311 项通过，其中 Claw 回放 106 项。WeFlow 冷启动及真实模型、Embedding、ACP 空会话等前置自检 23 项全部通过。未启动 Claw 实战主循环，没有向真实群聊发送消息，也没有操作微信桌面。
 
 双击仓库根目录 `start.bat` 会经 `scripts/claw_launch.py` 启动 Claw。Launcher 先执行进程与端口互斥检查，按配置复用或准备 WeFlow，再运行完整 preflight。当前 QQ/NapCat 已禁用，不会尝试启动 NapCat。所有已启用前置项通过后才进入运行时。无需切换旧入口或设置旧 runtime 环境变量。
 
@@ -109,13 +109,13 @@ npm.cmd install --prefix C:\MaiWorkspace\tools\claw-acp @agentclientprotocol/cod
 
 用户双击 `start.bat` 即运行上述 Claw launcher。启动前确认旧入口未运行，并查看启动窗口中的 L1 平台状态与自检结果。当前仅启用微信，QQ/NapCat 配置为关闭，launcher 不会启动或等待 NapCat。启动前会准备或复用 WeFlow。所有启用的平台与其他前置项通过后才进入发送运行时。
 
-自检使用真实模型、Embedding、WeFlow 和 ACP 空会话探针，并写入独立 Claw 状态与日志，不会消费群聊事件或发送消息。可单独运行下面命令查看自检结果。正式运行要求全部检查通过。
+--preflight 本身只检测依赖，不启动 WeFlow；WeFlow 未在线时请使用 start.bat，由 launcher 先准备适配器。自检使用真实模型、Embedding、WeFlow 和 ACP 空会话探针，并写入独立 Claw 状态与日志，不会消费群聊事件或发送消息。可单独运行下面命令查看自检结果。正式运行要求全部检查通过。
 
 ```powershell
 python claw_main.py --preflight
 ```
 
-完整通过后再双击 `start.bat`。日常无需直接运行旧 `main.py`。停止新运行时在启动窗口按 Ctrl+C。旧配置和旧状态已备份，未删除。
+保持微信登录、桌面解锁且运行账号权限一致，直接双击 `start.bat`，它会自动执行上述自检。日常无需直接运行旧 `main.py`，也不需要另开 NapCat。停止新运行时在启动窗口按 Ctrl+C。旧配置和旧状态已备份，未删除。
 
 日志与审计见下方体检命令。Prompt 审计默认开启，状态库中会保存截断至 40000 字符的完整输入，可能包含聊天隐私。若不需要逐字取证，可在 `config/claw_config.toml` 将 `[audit].capture_prompts` 设为 false，只保留 SHA256、字符数、请求结果和时间戳。运行时与 launcher 分文件轮转，各约 8 MiB，两组约 16 MiB，SQLite 审计库目前没有自动保留期限，持续使用会增长。五项授权候选移出后 D 盘空间约 1.28 GiB，周报和旧数据备份置于 C 盘。
 

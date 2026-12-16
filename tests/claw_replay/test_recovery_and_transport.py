@@ -147,6 +147,7 @@ def test_real_l1_send_contract_on_local_fake_backend(tmp_path,platform):
         values=copy.deepcopy(config.values)
         values['l1']['inherit_allowlist']=False
         values['l1'].update(wechat_targets=['R'],qq_groups=['12345'],self_ids=['bot'])
+        values['l1'][platform + '_enabled'] = True  # All transport endpoints below are local fakes.
         config=ClawConfig(config.root,values,{})
         store=StateStore(tmp_path/'l1.db')
         received=[]
@@ -200,7 +201,7 @@ def test_sse_uses_bearer_and_structured_quote(tmp_path):
     async def run():
         config=offline_config(ClawConfig.load(),tmp_path)
         values=copy.deepcopy(config.values)
-        values['l1'].update(inherit_allowlist=False,wechat_targets=['R'],self_ids=['bot'])
+        values['l1'].update(wechat_enabled=True,inherit_allowlist=False,wechat_targets=['R'],self_ids=['bot'])
         config=ClawConfig(config.root,values,{'weflow':{'apiToken':'fixture-token'}})
         store=StateStore(tmp_path/'sse.db')
         delivered=asyncio.Event()

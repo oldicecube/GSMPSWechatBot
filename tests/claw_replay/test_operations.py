@@ -43,7 +43,6 @@ def test_launcher_reuses_online_adapters(monkeypatch):
     assert claw_launch.prepare_adapters(ClawConfig.load(root=ROOT)) is None
 
 
-
 def test_disabled_platforms_cannot_ingest_or_send(tmp_path):
     async def run():
         values = copy.deepcopy(ClawConfig.load(root=ROOT).values)
@@ -89,6 +88,7 @@ def test_wechat_only_launcher_never_starts_napcat(monkeypatch):
                         lambda *args, **kwargs: pytest.fail('disabled NapCat must not start'))
     assert claw_launch.prepare_adapters(config) is None
     assert checked == [config.section('l1')['weflow_base']]
+
 
 def test_missing_expression_source_purges_cached_legacy(tmp_path):
     store = StateStore(tmp_path / 'state.db')
@@ -275,3 +275,118 @@ def test_launcher_and_runtime_have_separate_log_files(tmp_path):
                 root_logger.removeHandler(handler)
                 handler.close()
         root_logger.setLevel(previous_level)
+
+@pytest.mark.parametrize('exit_code', [0, 7])
+@pytest.mark.skipif(__import__('os').name != 'nt', reason='Windows batch entrypoint')
+def test_start_bat_executes_in_isolated_directory(tmp_path, exit_code):
+    import os
+    import shutil
+    import subprocess
+    import sys
+    root = tmp_path / 'isolated folder with spaces'
+    (root / 'scripts').mkdir(parents=True)
+    (root / 'data/claw').mkdir(parents=True)
+    shutil.copy2(ROOT / 'start.bat', root / 'start.bat')
+    (root / 'scripts/claw_launch.py').write_text(
+        'from pathlib import Path\nimport os\n'
+        'Path("launched.txt").write_text(str(Path.cwd()) + "\\n" + os.environ["PYTHONUTF8"], encoding="utf-8")\n'
+        f'raise SystemExit({exit_code})\n', encoding='utf-8')
+    (root / 'scripts/claw_weekly_audit.py').write_text(
+        'from pathlib import Path\nPath("audited.txt").write_text("synthetic", encoding="utf-8")\n', encoding='utf-8')
+    (root / 'data/claw_state.db').touch()
+    environment = os.environ.copy()
+    environment.update(PYTHONUTF8='1', PYTHONIOENCODING='utf-8')
+    environment['PATH'] = str(Path(sys.executable).parent) + os.pathsep + environment['PATH']
+    result = subprocess.run(['cmd.exe', '/d', '/c', str(root / 'start.bat')], cwd=tmp_path,
+                            env=environment, input='\n', text=True, capture_output=True, timeout=30)
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    assert (root / 'launched.txt').read_text(encoding='utf-8').splitlines() == [str(root), '1']
+    assert (root / 'audited.txt').read_text(encoding='utf-8') == 'synthetic'
+    assert f'Runtime exited with code {exit_code}' in result.stdout
+
+
+def test_wechat_only_cold_adapter_preparation(monkeypatch):
+    from scripts import claw_launch
+    from core.weflow_headless import WeFlowCore
+    config = ClawConfig.load(root=ROOT)
+    checked, started = [], []
+    def listening(url):
+        checked.append(url)
+        return False
+    monkeypatch.setattr(claw_launch, 'listening', listening)
+    monkeypatch.setattr(claw_launch.subprocess, 'run', lambda *a, **k: pytest.fail('NapCat must stay disabled'))
+    monkeypatch.setattr(WeFlowCore, 'start', lambda self, **kwargs: started.append(self) or True)
+    owned = claw_launch.prepare_adapters(config)
+    assert checked == [config.section('l1')['weflow_base']]
+    assert started == [owned]
+
+
+def test_adapter_starts_only_wechat_listener(tmp_path, monkeypatch):
+    from core.wechat_sender import wechat_hook_server
+    from src.claw.l1.adapters import L1Adapters
+    async def run():
+        store = StateStore(tmp_path / 'state.db')
+        adapters = L1Adapters(ClawConfig.load(root=ROOT), store, None)
+        started = asyncio.Event()
+        def fake_server(**kwargs):
+            kwargs['startup_state']['bound'] = True
+            kwargs['ready_event'].set()
+        async def listener():
+            started.set()
+            await asyncio.Event().wait()
+        async def forbidden():
+            pytest.fail('QQ listener must never start')
+        monkeypatch.setattr(wechat_hook_server, 'run_server', fake_server)
+        monkeypatch.setattr(wechat_hook_server, 'shutdown_server', lambda: None)
+        monkeypatch.setattr(adapters, '_wechat', listener)
+        monkeypatch.setattr(adapters, '_qq', forbidden)
+        try:
+            await adapters.start()
+            await asyncio.wait_for(started.wait(), 2)
+            assert [job.get_name() for job in adapters.jobs] == ['claw.weflow']
+        finally:
+            await adapters.close()
+            store.close()
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('embedding_available', [True, False])
+def test_runtime_start_stop_and_embedding_startup_gate(tmp_path, monkeypatch, embedding_available):
+    from src.claw.runtime import ClawRuntime
+    from src.claw.simulation import OfflineModels, OfflineTransport, offline_config
+    from src.claw.memory.memory_gateway import EmbeddingUnavailable
+    async def run():
+        config = offline_config(ClawConfig.load(root=ROOT), tmp_path)
+        models = OfflineModels()
+        models.fail_embedding = not embedding_available
+        entered, scheduled = asyncio.Event(), asyncio.Event()
+        closed = []
+        class Transport(OfflineTransport):
+            async def start(self):
+                entered.set()
+            async def close(self):
+                closed.append(True)
+        runtime = ClawRuntime(config, models=models, transport=Transport(), workers={})
+        async def collect(interests):
+            return []
+        async def dreaming():
+            scheduled.set()
+        monkeypatch.setattr(runtime.grazer, 'collect', collect)
+        monkeypatch.setattr(runtime.dreamer, 'run', dreaming)
+        if embedding_available:
+            task = asyncio.create_task(runtime.run())
+            try:
+                await asyncio.wait_for(entered.wait(), 10)
+                await asyncio.wait_for(scheduled.wait(), 10)
+                assert {job.get_coro().__name__ for job in runtime.background} == {'_decisions', '_outbox', '_schedule'}
+            finally:
+                runtime.stopping.set()
+                await asyncio.wait_for(task, 10)
+            assert all(job.done() for job in runtime.background)
+        else:
+            with pytest.raises(EmbeddingUnavailable):
+                await runtime.run()
+            assert not entered.is_set()
+            assert not runtime.background
+        assert closed == [True]
+    asyncio.run(run())

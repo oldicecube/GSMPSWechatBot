@@ -70,7 +70,7 @@ def test_invalid_or_nonmessage_events_never_reach_runtime(tmp_path, changes):
     async def run():
         cfg = offline_config(ClawConfig.load(), tmp_path)
         values = copy.deepcopy(cfg.values)
-        values['l1'].update(inherit_allowlist=False, wechat_targets=['Group'])
+        values['l1'].update(wechat_enabled=True, inherit_allowlist=False, wechat_targets=['Group'])
         cfg = ClawConfig(cfg.root, values, {})
         store = StateStore(tmp_path / 'adapter.db')
         received = []
@@ -95,7 +95,7 @@ def test_session_id_to_name_mapping_before_any_send(tmp_path, catalog, ok):
     async def run():
         cfg = offline_config(ClawConfig.load(), tmp_path)
         values = copy.deepcopy(cfg.values)
-        values['l1'].update(inherit_allowlist=False, wechat_targets=['room@chatroom'])
+        values['l1'].update(wechat_enabled=True, inherit_allowlist=False, wechat_targets=['room@chatroom'])
         posts = []
         async def sessions(request):
             return web.json_response({'success': True, 'sessions': catalog})

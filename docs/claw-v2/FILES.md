@@ -75,7 +75,7 @@
 |`tests/claw_replay/incidents.json`|按故障编号和审计摘录重建的最小脱敏夹具|
 |`tests/claw_replay/test_incidents.py`|十类故障回放及记忆、幂等和离线闭环测试|
 |`tests/claw_replay/test_official_style.py`|九份官方恢复内容 SHA256 固定版本回归|
-|`tests/claw_replay/test_operations.py`|一键启动、QQ 握手、表达隔离、审计隐私与幂等回归|
+|`tests/claw_replay/test_operations.py`|一键启动、微信单平台/禁用门控、批处理与运行生命周期、QQ 握手、表达隔离、审计隐私与幂等回归|
 |`tests/claw_replay/test_recovery_and_transport.py`|恢复、真实适配契约替身、隔离和网关回归|
 |`tests/claw_replay/test_wechat_identity.py`|微信协议方向、引用、作者、路由、自称与审计回归|
 |`utils/message_identity.py`|自身多账号、别名与回显统一判定|
